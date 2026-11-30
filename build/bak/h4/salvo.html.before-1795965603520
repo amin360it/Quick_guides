@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-mode="default">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Salvo - Rust Web Framework Guide</title>
+<meta name="description" content="Learn salvo for Rust web services: routers and handlers, path and form extractors, depot state, flow middleware, errors, testing and production deployment.">
+<link rel="canonical" href="https://amin360it.github.io/quick-guides/salvo.html">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="Amin360iT">
+<meta name="theme-color" content="#03122f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f8fd" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Amin360iT Quick Guides">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Salvo - Rust Web Framework Guide">
+<meta property="og:description" content="Learn salvo for Rust web services: routers and handlers, path and form extractors, depot state, flow middleware, errors, testing and production deployment.">
+<meta property="og:url" content="https://amin360it.github.io/quick-guides/salvo.html">
+<meta property="og:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="Amin360iT Quick Guides - Software, Web &amp; Digital Solutions">
+<meta property="article:published_time" content="2026-01-01">
+<meta property="article:modified_time" content="2026-10-02">
+<meta property="article:section" content="Foundations">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@amin360it">
+<meta name="twitter:title" content="Salvo - Rust Web Framework Guide">
+<meta name="twitter:description" content="Learn salvo for Rust web services: routers and handlers, path and form extractors, depot state, flow middleware, errors, testing and production deployment.">
+<meta name="twitter:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://amin360it.github.io/quick-guides/salvo.html#article","headline":"Salvo - Rust Web Framework Guide","name":"Salvo - Rust Web Framework Guide","description":"Learn salvo for Rust web services: routers and handlers, path and form extractors, depot state, flow middleware, errors, testing and production deployment.","inLanguage":"en","url":"https://amin360it.github.io/quick-guides/salvo.html","mainEntityOfPage":{"@type":"WebPage","@id":"https://amin360it.github.io/quick-guides/salvo.html"},"image":"https://amin360it.github.io/quick-guides/assets/brand/hero.jpg","author":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides"},"publisher":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides","logo":{"@type":"ImageObject","url":"https://amin360it.github.io/quick-guides/assets/brand/logo.png"}},"datePublished":"2026-01-01","dateModified":"2026-10-02","articleSection":"Foundations","keywords":[],"wordCount":0,"proficiencyLevel":"Beginner","isAccessibleForFree":true,"hasPart":[]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://amin360it.github.io/quick-guides/index.html"},{"@type":"ListItem","position":2,"name":"Foundations","item":"https://amin360it.github.io/quick-guides/index.html#cat-foundations"},{"@type":"ListItem","position":3,"name":"Salvo - Rust Web Framework Guide","item":"https://amin360it.github.io/quick-guides/salvo.html"}]}]}</script>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/shell.css">
+<script>
+/* Resolve the theme and colour mode before first paint, so neither flashes. */
+
+(function(){try{var r=document.documentElement,s=localStorage.getItem('amin360it-theme'),d=(s==='dark'||s==='light')?s:'dark',m=localStorage.getItem('amin360it-mode');r.setAttribute('data-theme',d);r.setAttribute('data-mode',m||'default');}catch(e){}})();
+</script></head>
+
+<body>
+  <a class="am-skip" href="#content">Skip to content</a>
+
+<header class="top">
+  <button id="burger" class="btn" title="Menu" aria-label="Open table of contents">
+    <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="logo" href="index.html" title="Amin360iT Quick Guides - the whole library"><img class="logo-img" src="assets/brand/logo.png" alt="" width="179" height="160"><span class="logo-brand"><span class="logo-b1">Amin</span><span class="logo-b2">360iT</span></span><svg class="logo-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg><span class="vh">, </span><span class="logo-page">Salvo</span></a>
+  <div class="spacer"></div>
+  <nav id="topnav" class="topnav" aria-label="Guide navigation"></nav>
+  <button id="themeBtn" class="btn" title="Toggle dark / light mode" aria-label="Toggle dark or light theme" aria-pressed="false">
+    <svg id="icSun" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>
+    <svg id="icMoon" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span id="themeLabel">Dark mode</span>
+  </button>
+  <div class="mode-wrap">
+    <button id="modeBtn" class="btn" title="Colour mode" aria-label="Colour mode" aria-haspopup="true" aria-expanded="false">
+      <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      <span id="modeSwatch" class="mode-swatch" aria-hidden="true"></span>
+      <span id="modeLabel">Amin360iT</span>
+    </button>
+    <div id="modePop" class="mode-pop" role="menu" aria-label="Colour mode" hidden></div>
+  </div>
+  <div id="progressBar"></div>
+</header>
+
+<aside id="sidebar"><div id="searchWrap">
+  <input id="search" type="text" placeholder="Search topics / chapters...">
+  </div>
+  <div id="tocCount"></div>
+  <nav id="toc" aria-label="Table of contents"><ul>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch1" data-target="ch1">1 · Orientation and a first server</a><ul>
+<li><a href="#ch1-1" data-target="ch1-1">1.1 Router, handler and server</a></li>
+<li><a href="#ch1-2" data-target="ch1-2">1.2 Path matching and method routing</a></li>
+<li><a href="#ch1-3" data-target="ch1-3">1.3 Request, response and depot</a></li>
+<li><a href="#ch1-4" data-target="ch1-4">1.4 Project shape and commands</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch2" data-target="ch2">2 · Extractors and request data</a><ul>
+<li><a href="#ch2-1" data-target="ch2-1">2.1 Paths, queries and headers</a></li>
+<li><a href="#ch2-2" data-target="ch2-2">2.2 JSON and form bodies</a></li>
+<li><a href="#ch2-3" data-target="ch2-3">2.3 Responses and writers</a></li>
+<li><a href="#ch2-4" data-target="ch2-4">2.4 Injecting state with the depot</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch3" data-target="ch3">3 · Flow middleware</a><ul>
+<li><a href="#ch3-1" data-target="ch3-1">3.1 Built-in hoops</a></li>
+<li><a href="#ch3-2" data-target="ch3-2">3.2 Custom flow control</a></li>
+<li><a href="#ch3-3" data-target="ch3-3">3.3 Errors and fallbacks</a></li>
+<li><a href="#ch3-4" data-target="ch3-4">3.4 Static files and limits</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch4" data-target="ch4">4 · Testing</a><ul>
+<li><a href="#ch4-1" data-target="ch4-1">4.1 Basic route tests</a></li>
+<li><a href="#ch4-2" data-target="ch4-2">4.2 Testing middleware and errors</a></li>
+<li><a href="#ch4-3" data-target="ch4-3">4.3 Test doubles in the depot</a></li>
+<li><a href="#ch4-4" data-target="ch4-4">4.4 Debugging route trees</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch5" data-target="ch5">5 · Deployment and operations</a><ul>
+<li><a href="#ch5-1" data-target="ch5-1">5.1 Building and binding</a></li>
+<li><a href="#ch5-2" data-target="ch5-2">5.2 TLS and reverse proxies</a></li>
+<li><a href="#ch5-3" data-target="ch5-3">5.3 Health, shutdown and operations</a></li>
+</ul></li>
+</ul></nav>
+</aside>
+
+<main id="content">
+<h1 class="am-band">
+      <span class="am-band-t">Salvo</span>
+      <span class="am-band-s">5 chapters &middot; 24 topics &middot; 38 code samples &middot; works offline</span>
+    </h1>
+<section class="chapter">
+<h2 id="ch1" data-toc>1 · Orientation and a first server</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 1 · Orientation and a first server</button><div class="ch-toc-list"><a href="#ch1-1">1.1 Router, handler and server</a><a href="#ch1-2">1.2 Path matching and method routing</a><a href="#ch1-3">1.3 Request, response and depot</a><a href="#ch1-4">1.4 Project shape and commands</a></div></div>
+<p class="topic-desc">salvo is a full-featured Rust web framework built around routers, handlers and a middleware flow. This chapter builds a server and explains the three objects you compose.</p>
+<h3 id="ch1-1" data-toc>1.1 Router, handler and server</h3>
+<p class="topic-desc">A Router matches paths and methods, a handler produces a response, and a Server serves a Service built from the router.</p>
+<h4 id="ch1-1-three">The three objects</h4>
+<p>A handler is an async function marked with <code>#[handler]</code>. A router attaches handlers to paths and methods and can carry middleware with <code>hoop</code>. A service wraps the router, and a server binds an acceptor and serves requests. Keeping these roles separate makes small services easy to assemble and large ones easy to split.</p>
+<div class="codeWrap"><pre><code>use salvo::prelude::*;
+
+#[handler]
+async fn hello() -&gt; &amp;'static str {
+    "hello from salvo"
+}
+
+#[tokio::main]
+async fn main() {
+    let router = Router::with_path("hello").get(hello);
+    let acceptor = TcpListener::bind("127.0.0.1:5800").await;
+    Server::new(acceptor).serve(router).await;
+}</code></pre></div>
+<h4 id="ch1-1-service">When to wrap a Service</h4>
+<p>Passing a router directly to <code>serve</code> is convenient for a small application. Wrapping it in <code>Service::new</code> gives you a value you can hand to a test client or reuse in several servers. Move to a service as soon as you need tests that drive the real router.</p>
+<div class="codeWrap"><pre><code>fn router() -&gt; Router {
+    Router::new()
+        .push(Router::with_path("hello").get(hello))
+        .push(Router::with_path("health").get(health))
+}
+
+let service = Service::new(router());</code></pre></div>
+<h3 id="ch1-2" data-toc>1.2 Path matching and method routing</h3>
+<p class="topic-desc">Routers attach handlers to methods; path patterns capture variables and wildcards.</p>
+<h4 id="ch1-2-path">A route tree</h4>
+<p>Nested routers form a tree. <code>Router::with_path</code> adds a segment, <code>push</code> attaches a child, and method constructors such as <code>get</code> and <code>post</code> attach handlers. This reads like a directory structure and keeps shared middleware on the parent.</p>
+<div class="codeWrap"><pre><code>let router = Router::new()
+    .push(
+        Router::with_path("users")
+            .get(list_users)
+            .post(create_user)
+            .push(Router::with_path("&lt;id&gt;").get(get_user))
+    )
+    .push(Router::with_path("health").get(health));</code></pre></div>
+<h4 id="ch1-2-wildcard">Captures and wildcards</h4>
+<p>A segment named <code>&lt;id&gt;</code> is available through the request extractor. A catch-all such as <code>**path</code> consumes the remaining path. Validate captured values before using them in a query or a filesystem path; a route match is not validation.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn files(req: &amp;mut Request) -&gt; String {
+    let path = req.param::&lt;String&gt;("*path")
+        .unwrap_or_default();
+    format!("requested {path}")
+}
+
+Router::with_path("files/**path").get(files)</code></pre></div>
+<h3 id="ch1-3" data-toc>1.3 Request, response and depot</h3>
+<p class="topic-desc">Handlers can ask for the request, response and depot rather than only returns values.</p>
+<h4 id="ch1-3-request">Reading the request</h4>
+<p>A handler that needs headers, query values or a path parameter accepts <code>&amp;mut Request</code>. Extraction methods return <code>Option</code> or <code>Result</code>, so missing values must be handled explicitly. Returning a plain value is still allowed for handlers that need nothing.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn greet(req: &amp;mut Request) -&gt; String {
+    let name = req.query::&lt;String&gt;("name")
+        .unwrap_or_else(|| "world".to_string());
+    format!("hello {name}")
+}</code></pre></div>
+<h4 id="ch1-3-depot">The depot</h4>
+<p>The depot is a per-request container populated by middleware. A handler accepts <code>&amp;mut Depot</code> and obtains a typed value from it. This keeps shared resources out of global variables and lets middleware insert request-scoped values such as a principal.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn profile(depot: &amp;mut Depot) -&gt; String {
+    let user: &amp;User = depot.obtain::&lt;User&gt;().unwrap();
+    format!("hello {}", user.name)
+}</code></pre></div>
+<h3 id="ch1-4" data-toc>1.4 Project shape and commands</h3>
+<p class="topic-desc">A conventional layout keeps routing, handlers and errors apart.</p>
+<h4 id="ch1-4-layout">Files that matter</h4>
+<p>Keep route construction in one module, handlers in small resource modules, and error writers in their own file. The binary should be a thin entry point that builds the acceptor and serves the router. Tests import the same route builder.</p>
+<div class="codeWrap"><pre><code>src/
+  main.rs       # bind and serve
+  router.rs     # fn router() -&gt; Router
+  handlers/
+    mod.rs
+    users.rs
+  errors.rs
+tests/
+  users.rs</code></pre></div>
+<h4 id="ch1-4-commands">Everyday commands</h4>
+<p>salvo is an ordinary Cargo dependency, so the standard Rust loop applies. Format and lint before testing, and use a release build only for measurement or deployment.</p>
+<div class="codeWrap"><pre><code>$ cargo fmt --all
+$ cargo clippy --all-targets -- -D warnings
+$ cargo test
+$ cargo run
+$ cargo build --release</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch2" data-toc>2 · Extractors and request data</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 2 · Extractors and request data</button><div class="ch-toc-list"><a href="#ch2-1">2.1 Paths, queries and headers</a><a href="#ch2-2">2.2 JSON and form bodies</a><a href="#ch2-3">2.3 Responses and writers</a><a href="#ch2-4">2.4 Injecting state with the depot</a></div></div>
+<p class="topic-desc">salvo handlers read typed data from the request, including path parameters, queries, JSON and forms.</p>
+<h3 id="ch2-1" data-toc>2.1 Paths, queries and headers</h3>
+<p class="topic-desc">The request extractor provides typed accessors; failures are explicit.</p>
+<h4 id="ch2-1-params">Path parameters</h4>
+<p>A named capture becomes a request parameter. Ask for it with the type you expect and handle the <code>None</code> case as a client error. Parsing a parameter into a number is a better boundary check than accepting a string and converting deep in the handler.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn get_user(req: &amp;mut Request, res: &amp;mut Response) {
+    let Some(id) = req.param::&lt;u64&gt;("id") else {
+        res.status_code(StatusCode::BAD_REQUEST);
+        return;
+    };
+    res.render(Text::Plain(format!("user {id}")));
+}</code></pre></div>
+<h4 id="ch2-1-query">Query and headers</h4>
+<p>Query values are read one at a time or parsed into a struct. Headers are case-insensitive and may be absent. Treat both as untrusted: check lengths, validate allowed values, and never copy a host header into a URL without validating it.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn list(req: &amp;mut Request) -&gt; String {
+    let page = req.query::&lt;u32&gt;("page").unwrap_or(1);
+    let agent = req.header("user-agent").unwrap_or_default();
+    format!("page {page}, agent {agent}")
+}</code></pre></div>
+<h3 id="ch2-2" data-toc>2.2 JSON and form bodies</h3>
+<p class="topic-desc">Parsing methods are async because the body is a stream.</p>
+<h4 id="ch2-2-json">JSON payloads</h4>
+<p>Call <code>parse_json::&lt;T&gt;()</code> to deserialize a JSON body into a typed value. A parse failure should become a 400 response, not a panic. Keep request structs separate from database models so validation rules can differ.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct CreateUser { name: String }
+
+#[handler]
+async fn create(req: &amp;mut Request, res: &amp;mut Response) {
+    match req.parse_json::&lt;CreateUser&gt;().await {
+        Ok(body) =&gt; res.render(Json(json!({ "name": body.name }))),
+        Err(_) =&gt; res.status_code(StatusCode::BAD_REQUEST),
+    }
+}</code></pre></div>
+<h4 id="ch2-2-forms">Form payloads</h4>
+<p>Form bodies use <code>parse_form::&lt;T&gt;()</code>. The same struct-derive approach applies, so field defaults and renaming work for forms and JSON alike. Set limits at the server or proxy so a large body is rejected before it is buffered.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct Login { email: String, remember: bool }
+
+#[handler]
+async fn login(req: &amp;mut Request, res: &amp;mut Response) {
+    match req.parse_form::&lt;Login&gt;().await {
+        Ok(form) =&gt; res.render(Text::Plain(form.email)),
+        Err(_) =&gt; res.status_code(StatusCode::BAD_REQUEST),
+    }
+}</code></pre></div>
+<h3 id="ch2-3" data-toc>2.3 Responses and writers</h3>
+<p class="topic-desc">A response can be rendered from a value or written directly.</p>
+<h4 id="ch2-3-render">Common renderers</h4>
+<p>Text, Json, Html and binary values implement Writer. <code>res.render</code> sets the body and content type, while <code>res.status_code</code> sets the status. Returning a value from a handler is shorthand for rendering it.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn created(res: &amp;mut Response) {
+    res.status_code(StatusCode::CREATED);
+    res.render(Json(json!({ "status": "queued" })));
+}</code></pre></div>
+<h4 id="ch2-3-custom">A custom error writer</h4>
+<p>Define a type that implements Writer when an error shape appears in many handlers. The writer owns the status and JSON body, so each handler returns the type instead of repeating response construction. This is the same idea as an application error enum in other frameworks.</p>
+<div class="codeWrap"><pre><code>struct ApiError { status: StatusCode, code: String }
+
+impl Writer for ApiError {
+    fn write(&amp;self, _req: &amp;mut Request, res: &amp;mut Response) {
+        res.status_code(self.status);
+        res.render(Json(json!({ "error": self.code })));
+    }
+}</code></pre></div>
+<h3 id="ch2-4" data-toc>2.4 Injecting state with the depot</h3>
+<p class="topic-desc">Middleware injects long-lived handles; handlers obtain them from the depot.</p>
+<h4 id="ch2-4-inject">An injection hoop</h4>
+<p>A hoop is middleware attached to a router. An injection hoop puts a cloned handle into the depot for each request. Build the handle once at startup, clone it into the hoop, and obtain it in handlers that need it.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct Db { /* pool */ }
+
+async fn inject_db(depot: &amp;mut Depot) {
+    depot.inject(Db::new());
+}
+
+let router = Router::new()
+    .hoop(inject_db)
+    .push(Router::with_path("users").get(list_users));</code></pre></div>
+<h4 id="ch2-4-obtain">Using the handle</h4>
+<p>Handlers obtain the injected type with <code>depot.obtain::&lt;T&gt;()</code>. If the handle is missing, that is a wiring error: a route was mounted outside the hoop that injects it. Treat it as a 500 and fix the router, not as an optional value.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn list_users(depot: &amp;mut Depot) -&gt; String {
+    let db: &amp;Db = depot.obtain::&lt;Db&gt;()
+        .expect("Db injected by hoop");
+    format!("{} users", db.count())
+}</code></pre></div>
+<div class="warn"><strong>Mount order matters.</strong> A hoop applies to the router it is attached to and its children. Mounting a route on a sibling router leaves the depot empty and turns a working handler into a failure.</div>
+</section>
+<section class="chapter">
+<h2 id="ch3" data-toc>3 · Flow middleware</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 3 · Flow middleware</button><div class="ch-toc-list"><a href="#ch3-1">3.1 Built-in hoops</a><a href="#ch3-2">3.2 Custom flow control</a><a href="#ch3-3">3.3 Errors and fallbacks</a><a href="#ch3-4">3.4 Static files and limits</a></div></div>
+<p class="topic-desc">salvo middleware runs in a flow around handlers. This chapter covers built-in middleware, custom hoops and authentication.</p>
+<h3 id="ch3-1" data-toc>3.1 Built-in hoops</h3>
+<p class="topic-desc">Logging, CORS and trailing-slash handling ship with the framework.</p>
+<h4 id="ch3-1-logger">Request logging</h4>
+<p>Attach a logger at the root router so every route is covered. Logging at the root also captures failures produced by middleware attached deeper in the tree. Initialise the log facade in main so the output is actually emitted.</p>
+<div class="codeWrap"><pre><code>let router = Router::new()
+    .hoop(Logger::new())
+    .push(api_routes());
+
+#[tokio::main]
+async fn main() {
+    salvo::log::init();
+    // bind and serve
+}</code></pre></div>
+<h4 id="ch3-1-cors">CORS and path normalisation</h4>
+<p>A CORS hoop lets browser clients call the API from named origins. A trailing-slash hoop normalises paths so two spellings do not become two routes. Both are router-level concerns and should not be reimplemented in handlers.</p>
+<div class="codeWrap"><pre><code>let router = Router::new()
+    .hoop(Cors::new()
+        .allow_origin("https://app.example.com")
+        .allow_methods(vec!["GET", "POST"]))
+    .hoop(affix::TrailingSlash)
+    .push(api_routes());</code></pre></div>
+<h3 id="ch3-2" data-toc>3.2 Custom flow control</h3>
+<p class="topic-desc">A custom hoop can inspect a request and stop the flow before the handler.</p>
+<h4 id="ch3-2-skip">Short-circuiting</h4>
+<p>A handler-style hoop receives the depot and a flow controller. On failure, set the response status and call <code>skip_rest</code> so the protected handler never runs. This is the right boundary for authentication because a handler cannot forget the check.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn authenticate(req: &amp;mut Request, res: &amp;mut Response, ctrl: &amp;mut FlowCtrl) {
+    let valid = req.header("authorization")
+        .and_then(validate_token)
+        .is_some();
+    if !valid {
+        res.status_code(StatusCode::UNAUTHORIZED);
+        ctrl.skip_rest();
+    }
+}</code></pre></div>
+<h4 id="ch3-2-order">Hoop order</h4>
+<p>Hoops run in the order they are attached. Put logging outermost, authentication before business handlers, and response-shaping hoops after the handler where possible. Document the order at the root router; reversing two hoops can silently change behaviour.</p>
+<div class="codeWrap"><pre><code>Router::new()
+    .hoop(Logger::new())
+    .hoop(authenticate)
+    .hoop(inject_db)
+    .push(Router::with_path("private").get(private));</code></pre></div>
+<h3 id="ch3-3" data-toc>3.3 Errors and fallbacks</h3>
+<p class="topic-desc">A fallback route gives unmatched requests a consistent response.</p>
+<h4 id="ch3-3-fallback">Not found and method errors</h4>
+<p>A fallback attached to the root router handles requests that no child route accepted. Use it to return your JSON error shape. Without it, the framework default is fine for development but inconsistent with an API whose clients parse every error.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn not_found(res: &amp;mut Response) {
+    res.status_code(StatusCode::NOT_FOUND);
+    res.render(Json(json!({ "error": "not found" })));
+}
+
+let router = Router::new()
+    .fallback(not_found)
+    .push(api_routes());</code></pre></div>
+<h4 id="ch3-3-errors">Application errors</h4>
+<p>An Application error writer centralises the mapping from a domain failure to a status code. Handlers return the writer instead of constructing a response themselves. Keep internal details out of the body in release builds and log them server-side.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn get_user(req: &amp;mut Request) -&gt; Result&lt;Json&lt;User&gt;, ApiError&gt; {
+    let id = req.param::&lt;u64&gt;("id").unwrap_or(0);
+    find_user(id).await
+        .map(Json)
+        .ok_or_else(|| ApiError {
+            status: StatusCode::NOT_FOUND,
+            code: "not_found".into(),
+        })
+}</code></pre></div>
+<h3 id="ch3-4" data-toc>3.4 Static files and limits</h3>
+<p class="topic-desc">Serve assets from a router and bound request sizes at the edge.</p>
+<h4 id="ch3-4-static">A static subtree</h4>
+<p>Use a static-file handler mounted under a dedicated prefix. It handles content types and path canonicalisation, and leaves your API routes free to return JSON errors. Keep static assets outside the namespace used by API versioning.</p>
+<div class="codeWrap"><pre><code>let router = Router::new()
+    .push(Router::with_path("assets/**path")
+        .get(ServeDir::new("public")))
+    .push(Router::with_path("api").push(api_routes()));</code></pre></div>
+<h4 id="ch3-4-limits">Body size boundaries</h4>
+<p>Configure a maximum body size on the server or at the reverse proxy. A limit is a memory boundary, not a security control on its own; still validate content type and store uploads outside the process. Return 413 when the limit is exceeded.</p>
+<div class="codeWrap"><pre><code>let acceptor = TcpListener::bind("0.0.0.0:5800")
+    .await;
+
+Server::new(acceptor)
+    .serve(router)
+    .await;
+
+// Configure the matching limit at the proxy for large uploads.</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch4" data-toc>4 · Testing</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 4 · Testing</button><div class="ch-toc-list"><a href="#ch4-1">4.1 Basic route tests</a><a href="#ch4-2">4.2 Testing middleware and errors</a><a href="#ch4-3">4.3 Test doubles in the depot</a><a href="#ch4-4">4.4 Debugging route trees</a></div></div>
+<p class="topic-desc">A Service value can be driven by a test client without binding a real listener.</p>
+<h3 id="ch4-1" data-toc>4.1 Basic route tests</h3>
+<p class="topic-desc">Build the router, wrap it in a service, and send requests in memory.</p>
+<h4 id="ch4-1-client">A first test</h4>
+<p>The test client accepts a service built from the same router function used by main. Send a request and assert the status and body. Because the real router is used, guards and hoops are present in the test.</p>
+<div class="codeWrap"><pre><code>#[tokio::test]
+async fn hello_ok() {
+    let service = Service::new(super::router());
+    let mut client = TestClient::new(service);
+    let resp = client.get("/hello").send().await;
+    assert_eq!(resp.status_code(), Some(StatusCode::OK));
+    assert_eq!(resp.text().await, "hello from salvo");
+}</code></pre></div>
+<h4 id="ch4-1-json">JSON assertions</h4>
+<p>Send a JSON body with the right content type, then parse the response into a value. Assert on individual fields so adding a field does not break every test. Add a malformed-body test to cover the parser error path.</p>
+<div class="codeWrap"><pre><code>let resp = client.post("/users")
+    .json(&amp;json!({ "name": "alpha" }))
+    .send().await;
+let value: Value = resp.json().await;
+assert_eq!(value["name"], "alpha");</code></pre></div>
+<h3 id="ch4-2" data-toc>4.2 Testing middleware and errors</h3>
+<p class="topic-desc">Guard failures are part of the route contract.</p>
+<h4 id="ch4-2-auth">Missing credentials</h4>
+<p>Request a protected route without a token and assert 401. Then send an invalid token and assert the same status. Both paths must stop in the hoop; if a handler runs, the test should fail because the status will differ.</p>
+<div class="codeWrap"><pre><code>let resp = client.get("/private").send().await;
+assert_eq!(resp.status_code(), Some(StatusCode::UNAUTHORIZED));
+
+let resp = client.get("/private")
+    .header("authorization", "bad")
+    .send().await;
+assert_eq!(resp.status_code(), Some(StatusCode::UNAUTHORIZED));</code></pre></div>
+<h4 id="ch4-2-fallback">Fallback responses</h4>
+<p>Request an unknown path and assert your fallback body. This proves both routing and error shaping. If the response is framework-default HTML, the fallback was attached to the wrong router.</p>
+<div class="codeWrap"><pre><code>let resp = client.get("/missing").send().await;
+assert_eq!(resp.status_code(), Some(StatusCode::NOT_FOUND));
+let value: Value = resp.json().await;
+assert_eq!(value["error"], "not found");</code></pre></div>
+<h3 id="ch4-3" data-toc>4.3 Test doubles in the depot</h3>
+<p class="topic-desc">Inject a fake dependency so tests never touch production systems.</p>
+<h4 id="ch4-3-fakes">Building a test router</h4>
+<p>Route construction should accept the handles it needs rather than creating them internally. In tests, pass a fake database or client into the injection hoop. Each test gets its own service and can run in parallel without shared state.</p>
+<div class="codeWrap"><pre><code>fn router_with(db: Db) -&gt; Router {
+    Router::new()
+        .hoop(move || async move { /* depot.inject(db.clone()) */ })
+        .push(Router::with_path("users").get(list_users))
+}</code></pre></div>
+<h4 id="ch4-3-isolation">Why isolation matters</h4>
+<p>A test that uses a real database is a test of the database as much as the route. It is slow and order-dependent. A fake keeps the assertion focused on routing, extraction and response shape, which are the parts the route owns.</p>
+<div class="codeWrap"><pre><code>#[tokio::test]
+async fn list_uses_injected_db() {
+    let service = Service::new(router_with(Db::fake(vec!["a", "b"])));
+    let mut client = TestClient::new(service);
+    let resp = client.get("/users").send().await;
+    assert_eq!(resp.text().await, "2 users");
+}</code></pre></div>
+<h3 id="ch4-4" data-toc>4.4 Debugging route trees</h3>
+<p class="topic-desc">Most salvo routing bugs are a router attached at the wrong level.</p>
+<h4 id="ch4-4-tree">Reading the tree</h4>
+<p>When a route is not reached, inspect the parent chain. A child mounted under <code>api</code> will not answer at the root, and a hoop attached to a sibling will not inject state. Keep the route tree in one function so it can be read as a whole.</p>
+<div class="codeWrap"><pre><code>// /api/v1/users is built like this:
+Router::new()
+    .push(Router::with_path("api")
+        .push(Router::with_path("v1")
+            .push(Router::with_path("users").get(list_users))))</code></pre></div>
+<h4 id="ch4-4-methods">Method mismatches</h4>
+<p>A path that exists but answers the wrong status is often a method mismatch. Add the intended method to the router or return a method-specific fallback. Test the method explicitly; a GET-only route can pass a path-only test for the wrong reason.</p>
+<div class="codeWrap"><pre><code>Router::with_path("jobs")
+    .get(list_jobs)
+    .post(create_job);
+
+// Test: client.post("/jobs").send().await</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch5" data-toc>5 · Deployment and operations</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 5 · Deployment and operations</button><div class="ch-toc-list"><a href="#ch5-1">5.1 Building and binding</a><a href="#ch5-2">5.2 TLS and reverse proxies</a><a href="#ch5-3">5.3 Health, shutdown and operations</a></div></div>
+<p class="topic-desc">salvo applications are released as small Rust binaries with signal handling and health checks.</p>
+<h3 id="ch5-1" data-toc>5.1 Building and binding</h3>
+<p class="topic-desc">Compile once and configure the bind address at runtime.</p>
+<h4 id="ch5-1-release">Release binary</h4>
+<p>Build in a Rust stage and copy only the release binary into a slim runtime image. The router is built in code but the address comes from configuration, so the same image works in staging and production.</p>
+<div class="codeWrap"><pre><code>FROM rust:1.85 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+COPY --from=build /src/target/release/api /usr/local/bin/api
+EXPOSE 5800
+CMD ["api"]</code></pre></div>
+<h4 id="ch5-1-bind">Address configuration</h4>
+<p>Read the bind address from an environment variable and parse it at startup. Fail fast on an invalid address rather than silently listening on a default port. Keep the router builder free of environment reads so tests stay deterministic.</p>
+<div class="codeWrap"><pre><code>let addr = std::env::var("BIND_ADDR")?;
+let acceptor = TcpListener::bind(addr).await;
+Server::new(acceptor).serve(router()).await;</code></pre></div>
+<h3 id="ch5-2" data-toc>5.2 TLS and reverse proxies</h3>
+<p class="topic-desc">Terminate TLS at the edge for most deployments.</p>
+<h4 id="ch5-2-proxy">Private application port</h4>
+<p>Run the Rust server on a private port behind a reverse proxy. The proxy manages certificates and forwards the original host and protocol. Keep the application unreachable from the public network so TLS decisions are not bypassed.</p>
+<div class="codeWrap"><pre><code>location / {
+    proxy_pass http://127.0.0.1:5800;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}</code></pre></div>
+<h4 id="ch5-2-native">Native TLS when required</h4>
+<p>When TLS must terminate in the service, build a TLS acceptor from a certificate and key and pass it to the server. Plan for rotation: a process that only reads certificates at startup must be restarted when they change.</p>
+<div class="codeWrap"><pre><code>let acceptor = TcpListener::bind("0.0.0.0:5800")
+    .await
+    .tls("tls/cert.pem", "tls/key.pem")
+    .unwrap();
+
+Server::new(acceptor).serve(router()).await;</code></pre></div>
+<h3 id="ch5-3" data-toc>5.3 Health, shutdown and operations</h3>
+<p class="topic-desc">Readiness and graceful shutdown make rolling deploys safe.</p>
+<h4 id="ch5-3-health">A useful health route</h4>
+<p>Check the pool or any dependency required to serve requests. Return 503 while unavailable. Keep the route cheap, unauthenticated and outside the API version prefix so probes do not break during versioning changes.</p>
+<div class="codeWrap"><pre><code>#[handler]
+async fn health(depot: &amp;mut Depot) -&gt; StatusCode {
+    let db: &amp;Db = depot.obtain::&lt;Db&gt;().unwrap();
+    if db.ping() { StatusCode::OK }
+    else { StatusCode::SERVICE_UNAVAILABLE }
+}</code></pre></div>
+<h4 id="ch5-3-shutdown">Draining requests</h4>
+<p>Wait for SIGTERM before exiting so in-flight requests finish. Pair graceful shutdown with a readiness probe that removes the instance from the load balancer before the signal arrives. Set the orchestrator grace period above the measured drain time.</p>
+<div class="codeWrap"><pre><code>let server = Server::new(acceptor).serve(router());
+
+tokio::signal::unix::signal(SignalKind::terminate())?
+    .recv().await;
+
+server.await;  // requests already accepted finish first</code></pre></div>
+<div class="tip"><strong>Observe before and after.</strong> Log both signal receipt and shutdown completion. A deploy that hangs is much easier to diagnose when the two events are separated in the log.</div>
+</section>
+</main>
+
+<button id="toTop" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+  <span class="to-top-txt">Back to top</span>
+</button>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>Salvo.</strong> One-page interactive textbook. Progress is saved in your browser (theme, last chapter). Open in any modern browser. No internet needed.</p>
+  </div>
+</footer>
+
+<script src="assets/shell.js" defer></script>
+</body>
+</html>

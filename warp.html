@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-mode="default">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Warp - Rust Web Framework Guide</title>
+<meta name="description" content="Learn warp for Rust services: composable filters, typed paths and bodies, rejections and recovery, shared state, CORS, WebSockets, tests and deployment.">
+<link rel="canonical" href="https://amin360it.github.io/quick-guides/warp.html">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="Amin360iT">
+<meta name="theme-color" content="#03122f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f8fd" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Amin360iT Quick Guides">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Warp - Rust Web Framework Guide">
+<meta property="og:description" content="Learn warp for Rust services: composable filters, typed paths and bodies, rejections and recovery, shared state, CORS, WebSockets, tests and deployment.">
+<meta property="og:url" content="https://amin360it.github.io/quick-guides/warp.html">
+<meta property="og:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="Amin360iT Quick Guides - Software, Web &amp; Digital Solutions">
+<meta property="article:published_time" content="2026-01-01">
+<meta property="article:modified_time" content="2026-11-29">
+<meta property="article:section" content="Frameworks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@amin360it">
+<meta name="twitter:title" content="Warp - Rust Web Framework Guide">
+<meta name="twitter:description" content="Learn warp for Rust services: composable filters, typed paths and bodies, rejections and recovery, shared state, CORS, WebSockets, tests and deployment.">
+<meta name="twitter:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://amin360it.github.io/quick-guides/warp.html#article","headline":"Warp - Rust Web Framework Guide","name":"Warp - Rust Web Framework Guide","description":"Learn warp for Rust services: composable filters, typed paths and bodies, rejections and recovery, shared state, CORS, WebSockets, tests and deployment.","inLanguage":"en","url":"https://amin360it.github.io/quick-guides/warp.html","mainEntityOfPage":{"@type":"WebPage","@id":"https://amin360it.github.io/quick-guides/warp.html"},"image":"https://amin360it.github.io/quick-guides/assets/brand/hero.jpg","author":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides"},"publisher":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides","logo":{"@type":"ImageObject","url":"https://amin360it.github.io/quick-guides/assets/brand/logo.png"}},"datePublished":"2026-01-01","dateModified":"2026-11-29","articleSection":"Frameworks","keywords":["Warp","Frameworks"],"wordCount":2877,"proficiencyLevel":"Beginner","isAccessibleForFree":true,"hasPart":[{"@type":"WebPageElement","name":"1 · Orientation and a first filter","url":"https://amin360it.github.io/quick-guides/warp.html#ch1"},{"@type":"WebPageElement","name":"2 · Bodies, queries and state","url":"https://amin360it.github.io/quick-guides/warp.html#ch2"},{"@type":"WebPageElement","name":"3 · Rejections, recovery and logging","url":"https://amin360it.github.io/quick-guides/warp.html#ch3"},{"@type":"WebPageElement","name":"4 · WebSockets and testing","url":"https://amin360it.github.io/quick-guides/warp.html#ch4"},{"@type":"WebPageElement","name":"5 · Deployment and operations","url":"https://amin360it.github.io/quick-guides/warp.html#ch5"}]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://amin360it.github.io/quick-guides/index.html"},{"@type":"ListItem","position":2,"name":"Frameworks","item":"https://amin360it.github.io/quick-guides/index.html#cat-frameworks"},{"@type":"ListItem","position":3,"name":"Warp - Rust Web Framework Guide","item":"https://amin360it.github.io/quick-guides/warp.html"}]}]}</script>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/shell.css">
+<script>
+/* Resolve the theme and colour mode before first paint, so neither flashes. */
+
+(function(){try{var r=document.documentElement,s=localStorage.getItem('amin360it-theme'),d=(s==='dark'||s==='light')?s:'dark',m=localStorage.getItem('amin360it-mode');r.setAttribute('data-theme',d);r.setAttribute('data-mode',m||'default');}catch(e){}})();
+</script></head>
+
+<body>
+  <a class="am-skip" href="#content">Skip to content</a>
+
+<header class="top">
+  <button id="burger" class="btn" title="Menu" aria-label="Open table of contents">
+    <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="logo" href="index.html" title="Amin360iT Quick Guides - the whole library"><img class="logo-img" src="assets/brand/logo.png" alt="" width="179" height="160"><span class="logo-brand"><span class="logo-b1">Amin</span><span class="logo-b2">360iT</span></span><svg class="logo-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg><span class="vh">, </span><span class="logo-page">Warp</span></a>
+  <div class="spacer"></div>
+  <nav id="topnav" class="topnav" aria-label="Guide navigation"></nav>
+  <button id="themeBtn" class="btn" title="Toggle dark / light mode" aria-label="Toggle dark or light theme" aria-pressed="false">
+    <svg id="icSun" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>
+    <svg id="icMoon" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span id="themeLabel">Dark mode</span>
+  </button>
+  <div class="mode-wrap">
+    <button id="modeBtn" class="btn" title="Colour mode" aria-label="Colour mode" aria-haspopup="true" aria-expanded="false">
+      <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      <span id="modeSwatch" class="mode-swatch" aria-hidden="true"></span>
+      <span id="modeLabel">Amin360iT</span>
+    </button>
+    <div id="modePop" class="mode-pop" role="menu" aria-label="Colour mode" hidden></div>
+  </div>
+  <div id="progressBar"></div>
+</header>
+
+<aside id="sidebar"><div id="searchWrap">
+  <input id="search" type="text" placeholder="Search topics / chapters...">
+  </div>
+  <div id="tocCount"></div>
+  <nav id="toc" aria-label="Table of contents"><ul>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch1" data-target="ch1">1 · Orientation and a first filter</a><ul>
+<li><a href="#ch1-1" data-target="ch1-1">1.1 Filters are the whole framework</a></li>
+<li><a href="#ch1-2" data-target="ch1-2">1.2 Paths, methods and parameters</a></li>
+<li><a href="#ch1-3" data-target="ch1-3">1.3 Requests and responses</a></li>
+<li><a href="#ch1-4" data-target="ch1-4">1.4 Project shape and commands</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch2" data-target="ch2">2 · Bodies, queries and state</a><ul>
+<li><a href="#ch2-1" data-target="ch2-1">2.1 Query strings and forms</a></li>
+<li><a href="#ch2-2" data-target="ch2-2">2.2 JSON and byte bodies</a></li>
+<li><a href="#ch2-3" data-target="ch2-3">2.3 Injecting shared state</a></li>
+<li><a href="#ch2-4" data-target="ch2-4">2.4 Headers and request data</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch3" data-target="ch3">3 · Rejections, recovery and logging</a><ul>
+<li><a href="#ch3-1" data-target="ch3-1">3.1 The rejection model</a></li>
+<li><a href="#ch3-2" data-target="ch3-2">3.2 Consistent error bodies</a></li>
+<li><a href="#ch3-3" data-target="ch3-3">3.3 Logging and CORS</a></li>
+<li><a href="#ch3-4" data-target="ch3-4">3.4 Timeouts and concurrency limits</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch4" data-target="ch4">4 · WebSockets and testing</a><ul>
+<li><a href="#ch4-1" data-target="ch4-1">4.1 WebSocket upgrades</a></li>
+<li><a href="#ch4-2" data-target="ch4-2">4.2 Testing filters</a></li>
+<li><a href="#ch4-3" data-target="ch4-3">4.3 Testing rejections and state</a></li>
+<li><a href="#ch4-4" data-target="ch4-4">4.4 Debugging filter chains</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch5" data-target="ch5">5 · Deployment and operations</a><ul>
+<li><a href="#ch5-1" data-target="ch5-1">5.1 Serving and binding</a></li>
+<li><a href="#ch5-2" data-target="ch5-2">5.2 TLS and proxies</a></li>
+<li><a href="#ch5-3" data-target="ch5-3">5.3 Packaging and health</a></li>
+</ul></li>
+</ul></nav>
+</aside>
+
+<main id="content">
+<h1 class="am-band">
+      <span class="am-band-t">Warp</span>
+      <span class="am-band-s">5 chapters &middot; 24 topics &middot; 38 code samples &middot; works offline</span>
+    </h1>
+<section class="chapter">
+<h2 id="ch1" data-toc>1 · Orientation and a first filter</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 1 · Orientation and a first filter</button><div class="ch-toc-list"><a href="#ch1-1">1.1 Filters are the whole framework</a><a href="#ch1-2">1.2 Paths, methods and parameters</a><a href="#ch1-3">1.3 Requests and responses</a><a href="#ch1-4">1.4 Project shape and commands</a></div></div>
+<p class="topic-desc">warp builds a service from small Filter values composed with and, or and map. This chapter gets a server running and explains the composition model.</p>
+<h3 id="ch1-1" data-toc>1.1 Filters are the whole framework</h3>
+<p class="topic-desc">A Filter tests or extracts part of a request and produces a value, a rejection or a response. Routes are filters; so are path matches, body parsers and authentication checks.</p>
+<h4 id="ch1-1-compose">Compose, do not configure</h4>
+<p>There is no central application object. You build a route by combining filters: <code>warp::path("hello").and(warp::get()).and(warp::path::end()).map(...)</code>. Each combinator keeps the type information of its inputs, so a handler receives exactly the values its upstream filters extract.</p>
+<div class="codeWrap"><pre><code>use warp::Filter;
+
+#[tokio::main]
+async fn main() {
+    let hello = warp::path("hello")
+        .and(warp::get())
+        .and(warp::path::end())
+        .map(|| "hello from warp");
+
+    warp::serve(hello).run(([127, 0, 0, 1], 3030)).await;
+}</code></pre></div>
+<h4 id="ch1-1-reject">A filter can reject</h4>
+<p>A filter that does not match returns a rejection. <code>or</code> tries the next filter after a rejection, which is how alternative routes are expressed. If every branch rejects, warp turns the final rejection into an HTTP response.</p>
+<div class="codeWrap"><pre><code>let health = warp::path("health").and(warp::get()).map(|| "ok");
+let hello  = warp::path("hello").and(warp::get()).map(|| "hi");
+
+let routes = health.or(hello);
+warp::serve(routes).run(([0, 0, 0, 0], 3030)).await;</code></pre></div>
+<h3 id="ch1-2" data-toc>1.2 Paths, methods and parameters</h3>
+<p class="topic-desc">Path filters match segments and can parse them into typed values.</p>
+<h4 id="ch1-2-path">Literal and dynamic segments</h4>
+<p>Each call to <code>warp::path</code> consumes one segment. End the chain with <code>warp::path::end()</code> so a longer path does not silently match. For a typed segment use <code>warp::path::param::&lt;T&gt;()</code>; a parse failure becomes a rejection.</p>
+<div class="codeWrap"><pre><code>let user = warp::path("users")
+    .and(warp::path::param::&lt;u64&gt;())
+    .and(warp::path::end())
+    .and(warp::get())
+    .map(|id: u64| format!("user {id}"));
+
+// GET /users/42 matches; GET /users/42/edit does not.</code></pre></div>
+<h4 id="ch1-2-tail">Capturing the remainder</h4>
+<p><code>warp::path::tail()</code> returns the unconsumed part of the path. It is useful for proxying or serving a file tree. Treat the captured tail as untrusted input and resolve it against a fixed root before touching the filesystem.</p>
+<div class="codeWrap"><pre><code>let files = warp::path("files")
+    .and(warp::path::tail())
+    .map(|tail: warp::path::Tail| {
+        format!("serve {}", tail.as_str())
+    });</code></pre></div>
+<div class="warn"><strong>Validate file paths.</strong> A tail can contain <code>..</code> or encoded separators. Canonicalise the resolved path and reject anything that escapes the configured root before opening a file.</div>
+<h3 id="ch1-3" data-toc>1.3 Requests and responses</h3>
+<p class="topic-desc">Handlers are ordinary functions that return a value, a Result or a Response.</p>
+<h4 id="ch1-3-map">Returning values</h4>
+<p><code>map</code> converts extracted values into a reply type. Strings, JSON values, status codes and <code>Response</code> values all implement <code>Reply</code>. Use <code>and_then</code> when the handler is async or can fail with a rejection.</p>
+<div class="codeWrap"><pre><code>use warp::http::StatusCode;
+
+let created = warp::path("jobs")
+    .and(warp::post())
+    .map(|| warp::reply::with_status(
+        "queued", StatusCode::CREATED));</code></pre></div>
+<h4 id="ch1-3-async">Async handlers with and_then</h4>
+<p>An async handler receives the extracted values and returns a future whose output is <code>Result&lt;impl Reply, Rejection&gt;</code>. That is the shape to use for database queries and HTTP calls. Errors you want to map to statuses should be turned into custom rejections.</p>
+<div class="codeWrap"><pre><code>let lookup = warp::path::param::&lt;u64&gt;()
+    .and(warp::get())
+    .and_then(|id: u64| async move {
+        match find_user(id).await {
+            Some(user) =&gt; Ok(warp::reply::json(&amp;user)),
+            None =&gt; Err(warp::reject::not_found()),
+        }
+    });</code></pre></div>
+<h3 id="ch1-4" data-toc>1.4 Project shape and commands</h3>
+<p class="topic-desc">Because filters are values, a project is mostly small functions returning impl Filter.</p>
+<h4 id="ch1-4-layout">Filter modules</h4>
+<p>Keep each resource in its own module with a function that returns its composed routes. Build shared filters such as authentication and state in one place. The top-level file combines the resource filters with <code>or</code> and applies global recovery and logging.</p>
+<div class="codeWrap"><pre><code>src/
+  main.rs      # serve(routes)
+  routes/
+    mod.rs     # routes() combines everything
+    users.rs   # fn routes() -&gt; impl Filter
+  auth.rs      # reusable authentication filter
+  error.rs     # Rejection -&gt; Reply</code></pre></div>
+<h4 id="ch1-4-commands">The development loop</h4>
+<p>Format, lint and test as with any Cargo project. A warp project compiles quickly enough that an incremental rebuild is usually simpler than adding a watcher. Run the binary directly to exercise the real listener.</p>
+<div class="codeWrap"><pre><code>$ cargo fmt --all
+$ cargo clippy --all-targets -- -D warnings
+$ cargo test
+$ cargo run
+$ cargo build --release</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch2" data-toc>2 · Bodies, queries and state</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 2 · Bodies, queries and state</button><div class="ch-toc-list"><a href="#ch2-1">2.1 Query strings and forms</a><a href="#ch2-2">2.2 JSON and byte bodies</a><a href="#ch2-3">2.3 Injecting shared state</a><a href="#ch2-4">2.4 Headers and request data</a></div></div>
+<p class="topic-desc">Body filters decode input; state filters inject shared handles. Both compose like any other filter.</p>
+<h3 id="ch2-1" data-toc>2.1 Query strings and forms</h3>
+<p class="topic-desc">Typed query extraction uses serde; limits are filters too.</p>
+<h4 id="ch2-1-query">Typed query values</h4>
+<p><code>warp::query::&lt;T&gt;()</code> deserializes the query string. Fields missing from the query use serde defaults or <code>Option</code>. A failed decode rejects the route, so handlers do not need parse code.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct Page { #[serde(default = "default_limit")] limit: usize }
+fn default_limit() -&gt; usize { 20 }
+
+let list = warp::path("items")
+    .and(warp::get())
+    .and(warp::query::&lt;Page&gt;())
+    .map(|page: Page| format!("limit={}", page.limit));</code></pre></div>
+<h4 id="ch2-1-forms">URL-encoded forms</h4>
+<p>Form bodies are decoded with <code>warp::body::form()</code>. Put a content-length limit before the body filter so an oversized upload is rejected before allocation. The order of filters is the order of work.</p>
+<div class="codeWrap"><pre><code>let submit = warp::path("login")
+    .and(warp::post())
+    .and(warp::body::content_length_limit(64 * 1024))
+    .and(warp::body::form::&lt;Login&gt;())
+    .map(|form: Login| format!("login {}", form.email));</code></pre></div>
+<h3 id="ch2-2" data-toc>2.2 JSON and byte bodies</h3>
+<p class="topic-desc">JSON is convenient for APIs; bytes are the boundary for uploads.</p>
+<h4 id="ch2-2-json">JSON bodies</h4>
+<p>A JSON body filter deserializes into a typed value and rejects malformed input. Pair it with a content-length limit and a content-type filter so only intended requests reach the handler. Extract the body last because it consumes the stream.</p>
+<div class="codeWrap"><pre><code>let create = warp::post()
+    .and(warp::path("users"))
+    .and(warp::body::content_length_limit(256 * 1024))
+    .and(warp::body::json::&lt;CreateUser&gt;())
+    .map(|body: CreateUser| warp::reply::json(&amp;body));</code></pre></div>
+<h4 id="ch2-2-bytes">Raw bytes and uploads</h4>
+<p>For uploads, take <code>warp::body::bytes()</code> and write the buffer to storage. A byte buffer is bounded by the preceding length filter, which keeps memory use predictable. For very large files, use a streaming upstream rather than buffering.</p>
+<div class="codeWrap"><pre><code>let upload = warp::path("upload")
+    .and(warp::post())
+    .and(warp::body::content_length_limit(10 * 1024 * 1024))
+    .and(warp::body::bytes())
+    .and_then(|bytes: bytes::Bytes| async move {
+        tokio::fs::write("upload.bin", bytes).await
+            .map(|_| warp::reply())
+            .map_err(|_| warp::reject::custom(WriteError))
+    });</code></pre></div>
+<h3 id="ch2-3" data-toc>2.3 Injecting shared state</h3>
+<p class="topic-desc">A state filter clones handles into each request without global variables.</p>
+<h4 id="ch2-3-state">A reusable state filter</h4>
+<p>Build a filter with <code>warp::any().map(move || state.clone())</code> and combine it into routes that need the resource. Because the state is captured by clone, the filter is cheap and safe to share across requests. Keep the state type cloneable.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct AppState { db: PgPool, config: Config }
+
+fn with_state(state: AppState) -&gt; impl Filter&lt;Extract = (AppState,), Error = Infallible&gt; + Clone {
+    warp::any().map(move || state.clone())
+}</code></pre></div>
+<h4 id="ch2-3-use">Using state in a route</h4>
+<p>Add the state filter to a route and receive the handle as another handler argument. Adding it only to the routes that need it gives a clear dependency list in the filter chain. A health check that needs the pool should include state; a static text route should not.</p>
+<div class="codeWrap"><pre><code>let health = warp::path("health")
+    .and(warp::get())
+    .and(with_state(state))
+    .and_then(|st: AppState| async move {
+        if st.db.is_closed() {
+            Err(warp::reject::custom(Unhealthy))
+        } else {
+            Ok("ok")
+        }
+    });</code></pre></div>
+<h3 id="ch2-4" data-toc>2.4 Headers and request data</h3>
+<p class="topic-desc">Header filters can enforce requirements or simply extract values.</p>
+<h4 id="ch2-4-headers">Reading a header</h4>
+<p><code>warp::header::optional::&lt;String&gt;()</code> extracts a value without rejecting when it is absent; <code>warp::header::exact</code> rejects when it does not match. Use optional extraction for diagnostics and exact checks for policy.</p>
+<div class="codeWrap"><pre><code>let traced = warp::header::optional::&lt;String&gt;("x-request-id")
+    .and(warp::path::end())
+    .map(|id: Option&lt;String&gt;| format!("id={}", id.unwrap_or_default()));</code></pre></div>
+<h4 id="ch2-4-auth">A reusable authentication filter</h4>
+<p>A custom filter can validate a bearer token and return a principal. Compose it into protected routes and leave public routes unchanged. On failure, reject with a custom type so recovery can produce a 401 instead of a generic 400.</p>
+<div class="codeWrap"><pre><code>fn auth() -&gt; impl Filter&lt;Extract = (Principal,), Error = Rejection&gt; + Clone {
+    warp::header::optional::&lt;String&gt;("authorization")
+        .and_then(|value: Option&lt;String&gt;| async move {
+            value.and_then(validate)
+                .ok_or_else(|| warp::reject::custom(Unauthorized))
+        })
+}</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch3" data-toc>3 · Rejections, recovery and logging</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 3 · Rejections, recovery and logging</button><div class="ch-toc-list"><a href="#ch3-1">3.1 The rejection model</a><a href="#ch3-2">3.2 Consistent error bodies</a><a href="#ch3-3">3.3 Logging and CORS</a><a href="#ch3-4">3.4 Timeouts and concurrency limits</a></div></div>
+<p class="topic-desc">warp converts unmatched filters and custom errors into responses through rejection recovery.</p>
+<h3 id="ch3-1" data-toc>3.1 The rejection model</h3>
+<p class="topic-desc">A rejection carries why a filter did not produce a value; recovery turns it into a reply.</p>
+<h4 id="ch3-1-custom">Custom rejections</h4>
+<p>Define a unit struct or an error type, implement <code>Reject</code>, and return it with <code>warp::reject::custom</code>. A custom type keeps application failures distinct from path and method mismatches, so recovery can choose the right status.</p>
+<div class="codeWrap"><pre><code>#[derive(Debug)]
+struct Unauthorized;
+impl warp::reject::Reject for Unauthorized {}
+
+#[derive(Debug)]
+struct NotFound(String);
+impl warp::reject::Reject for NotFound {}</code></pre></div>
+<h4 id="ch3-1-recover">One recovery function</h4>
+<p>Attach <code>.recover(handle_rejection)</code> to the top-level filter. The handler receives a <code>Rejection</code> and returns a reply. Check for custom types with <code>find</code>, then fall back to a generic 500 for anything unexpected.</p>
+<div class="codeWrap"><pre><code>async fn handle_rejection(err: Rejection) -&gt; Result&lt;impl Reply, Infallible&gt; {
+    if err.is_not_found() {
+        Ok(warp::reply::with_status("not found", StatusCode::NOT_FOUND))
+    } else if let Some(Unauthorized) = err.find::&lt;Unauthorized&gt;() {
+        Ok(warp::reply::with_status("unauthorized", StatusCode::UNAUTHORIZED))
+    } else {
+        Ok(warp::reply::with_status("error", StatusCode::INTERNAL_SERVER_ERROR))
+    }
+}</code></pre></div>
+<h3 id="ch3-2" data-toc>3.2 Consistent error bodies</h3>
+<p class="topic-desc">API clients should see one JSON shape for every failure.</p>
+<h4 id="ch3-2-json-error">JSON rejections</h4>
+<p>Return a JSON value from recovery so clients parse errors the same way as successes. Include a stable code and a human-readable message. Avoid returning internal error details in release builds.</p>
+<div class="codeWrap"><pre><code>let body = warp::reply::json(&amp;json!({ "error": "unauthorized", "code": 401 }));
+Ok(warp::reply::with_status(body, StatusCode::UNAUTHORIZED))</code></pre></div>
+<h4 id="ch3-2-fallback">Fallback routes</h4>
+<p>For a catch-all answer you can add an <code>or</code> branch that matches any path and returns your not-found reply. This is simpler than recovery when you only need a custom 404. Recovery is still needed for errors raised inside handlers.</p>
+<div class="codeWrap"><pre><code>let fallback = warp::any().map(|| {
+    warp::reply::with_status("not found", StatusCode::NOT_FOUND)
+});
+
+let routes = api.or(fallback);</code></pre></div>
+<div class="note"><strong>Recovery belongs at the top.</strong> Attach <code>.recover</code> after combining all routes. Recovery attached to one branch will not catch errors raised in another branch.</div>
+<h3 id="ch3-3" data-toc>3.3 Logging and CORS</h3>
+<p class="topic-desc">Global filters wrap the whole service.</p>
+<h4 id="ch3-3-log">Request logging</h4>
+<p><code>warp::log("api")</code> emits one line per request through the log facade. Pair it with an env logger initialised in main. If you need structured fields, write a wrapper filter that records them around <code>then</code>.</p>
+<div class="codeWrap"><pre><code>let routes = api
+    .or(fallback)
+    .with(warp::log("api"))
+    .recover(handle_rejection);
+
+env_logger::init();</code></pre></div>
+<h4 id="ch3-3-cors">CORS for browser clients</h4>
+<p>Build a CORS filter from explicit origins, methods and headers. A wildcard origin with credentials is invalid, so production APIs that use cookies must list origins. Apply CORS before recovery so error responses also carry the headers.</p>
+<div class="codeWrap"><pre><code>let cors = warp::cors()
+    .allow_origin("https://app.example.com")
+    .allow_methods(vec!["GET", "POST"])
+    .allow_headers(vec!["content-type", "authorization"]);
+
+let routes = api.with(cors).recover(handle_rejection);</code></pre></div>
+<h3 id="ch3-4" data-toc>3.4 Timeouts and concurrency limits</h3>
+<p class="topic-desc">warp filters can bound work before it reaches expensive handlers.</p>
+<h4 id="ch3-4-timeout">Bounding handler time</h4>
+<p>A timeout can be implemented as an async combinator around the handler future. Pair it with a database statement timeout, because dropping a future does not necessarily stop work already sent to another system. Return 504 when the timeout wins.</p>
+<div class="codeWrap"><pre><code>let result = tokio::time::timeout(
+    Duration::from_secs(3), expensive()).await;
+
+match result {
+    Ok(value) =&gt; Ok(value),
+    Err(_) =&gt; Err(warp::reject::custom(Timeout)),
+}</code></pre></div>
+<h4 id="ch3-4-concurrency">Limiting a scarce dependency</h4>
+<p>A semaphore filter can cap concurrent access to a database or upstream. Apply it to the routes that use the scarce resource; cheap health checks should stay available during a surge. Acquire the permit before the body is parsed when the body is not needed for admission.</p>
+<div class="codeWrap"><pre><code>let permit = semaphore.clone()
+    .acquire_owned()
+    .await
+    .map_err(|_| warp::reject::custom(Busy))?;
+let result = downstream.call(request).await;
+drop(permit);
+result</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch4" data-toc>4 · WebSockets and testing</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 4 · WebSockets and testing</button><div class="ch-toc-list"><a href="#ch4-1">4.1 WebSocket upgrades</a><a href="#ch4-2">4.2 Testing filters</a><a href="#ch4-3">4.3 Testing rejections and state</a><a href="#ch4-4">4.4 Debugging filter chains</a></div></div>
+<p class="topic-desc">warp has first-class WebSocket filters and an in-memory test request builder.</p>
+<h3 id="ch4-1" data-toc>4.1 WebSocket upgrades</h3>
+<p class="topic-desc">The ws filter upgrades a matching request into a stream of messages.</p>
+<h4 id="ch4-1-upgrade">A simple echo socket</h4>
+<p>Combine a path with <code>warp::ws()</code> and call <code>on_upgrade</code>. The socket is a stream of <code>Message</code> values; text and binary messages can be answered independently. Keep the handler async and avoid blocking work inside the loop.</p>
+<div class="codeWrap"><pre><code>use warp::ws::{Message, WebSocket};
+
+let echo = warp::path("ws")
+    .and(warp::ws())
+    .map(|ws: warp::ws::Ws| {
+        ws.on_upgrade(|socket: WebSocket| async move {
+            let (mut tx, mut rx) = socket.split();
+            while let Some(Ok(msg)) = rx.next().await {
+                if msg.is_text() &amp;&amp; tx.send(msg).await.is_err() { break; }
+            }
+        })
+    });</code></pre></div>
+<h4 id="ch4-1-state">State in a socket session</h4>
+<p>Capture cloned state in the upgrade closure when the connection needs a database pool or a pub-sub client. Each socket gets its own task, so the state must be cheap to clone and internally synchronized. Clean up subscriptions when the stream ends.</p>
+<div class="codeWrap"><pre><code>let socket_route = warp::path("events")
+    .and(warp::ws())
+    .and(with_state(state))
+    .map(|ws: warp::ws::Ws, st: AppState| {
+        ws.on_upgrade(move |socket| run_events(socket, st))
+    });</code></pre></div>
+<h3 id="ch4-2" data-toc>4.2 Testing filters</h3>
+<p class="topic-desc">warp::test::request replies against a filter without binding a port.</p>
+<h4 id="ch4-2-request">A basic test</h4>
+<p>Build a request with method, path and optional headers, then call <code>reply(&amp;filter)</code>. The result is an HTTP response you can assert on. Because the filter is the same value served in main, routing behaviour in tests matches production.</p>
+<div class="codeWrap"><pre><code>#[tokio::test]
+async fn health_ok() {
+    let filter = health();
+    let response = warp::test::request()
+        .method("GET")
+        .path("/health")
+        .reply(&amp;filter).await;
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.body(), "ok");
+}</code></pre></div>
+<h4 id="ch4-2-json-test">Posting JSON in tests</h4>
+<p>Set the content type and body on the test request. Deserialize the response body into a value and assert on fields. Add a test for malformed JSON so the rejection path is covered too.</p>
+<div class="codeWrap"><pre><code>let response = warp::test::request()
+    .method("POST")
+    .path("/users")
+    .header("content-type", "application/json")
+    .body(r#"{"name":"alpha"}"#)
+    .reply(&amp;routes()).await;
+
+let value: Value = serde_json::from_slice(response.body()).unwrap();
+assert_eq!(value["name"], "alpha");</code></pre></div>
+<h3 id="ch4-3" data-toc>4.3 Testing rejections and state</h3>
+<p class="topic-desc">Cover the paths that never reach a handler.</p>
+<h4 id="ch4-3-rejection">Asserting error replies</h4>
+<p>A request with a missing or invalid header should produce the status your recovery function chose. Test it explicitly; a recovery function that is not attached to the top-level filter is easy to miss. Check both status and body.</p>
+<div class="codeWrap"><pre><code>let response = warp::test::request()
+    .path("/private")
+    .reply(&amp;routes()).await;
+assert_eq!(response.status(), 401);
+assert_eq!(response.body(), "unauthorized");</code></pre></div>
+<h4 id="ch4-3-state-tests">Injecting test doubles</h4>
+<p>Build the routes with a test state instance containing a mock pool or client. The state filter is just a captured clone, so no global mutation is needed. Each test gets an isolated instance and can run in parallel.</p>
+<div class="codeWrap"><pre><code>let state = AppState { db: mock_pool(), config: test_config() };
+let filter = routes(state);
+
+let response = warp::test::request()
+    .path("/health")
+    .reply(&amp;filter).await;</code></pre></div>
+<h3 id="ch4-4" data-toc>4.4 Debugging filter chains</h3>
+<p class="topic-desc">Filter composition is compile-time typed but order-sensitive at runtime.</p>
+<h4 id="ch4-4-order">Order changes meaning</h4>
+<p>A body filter before a method filter will read bodies for methods that should be rejected. Put cheap, selective filters first. If a route never matches, remove filters one at a time in a test to find the one that rejects.</p>
+<div class="codeWrap"><pre><code>// Prefer: method and path first, body last.
+let route = warp::path("items")
+    .and(warp::post())
+    .and(warp::header::exact("content-type", "application/json"))
+    .and(warp::body::json::&lt;Item&gt;());</code></pre></div>
+<h4 id="ch4-4-types">Understanding compiler errors</h4>
+<p>A long filter chain produces a long type, so rustc errors can be intimidating. Read the first mismatch: it usually names the extract tuple that does not match the handler arguments. Binding intermediate filters to named variables makes both errors and code easier to read.</p>
+<div class="codeWrap"><pre><code>let base = warp::path("users").and(warp::get());
+let with_id = base.and(warp::path::param::&lt;u64&gt;());
+let route = with_id.and(warp::path::end()).and_then(get_user);</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch5" data-toc>5 · Deployment and operations</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 5 · Deployment and operations</button><div class="ch-toc-list"><a href="#ch5-1">5.1 Serving and binding</a><a href="#ch5-2">5.2 TLS and proxies</a><a href="#ch5-3">5.3 Packaging and health</a></div></div>
+<p class="topic-desc">warp serves with Hyper; the rest is ordinary Rust deployment discipline.</p>
+<h3 id="ch5-1" data-toc>5.1 Serving and binding</h3>
+<p class="topic-desc">Choose an address, build the combined filter and serve it.</p>
+<h4 id="ch5-1-serve">The server entry point</h4>
+<p>Build all filters in one function, apply logging and recovery at the top, then pass the result to <code>warp::serve</code>. Binding to a configured address keeps the same binary usable in every environment.</p>
+<div class="codeWrap"><pre><code>#[tokio::main]
+async fn main() {
+    let routes = routes()
+        .with(warp::log("api"))
+        .recover(handle_rejection);
+
+    let addr = ([0, 0, 0, 0], 3030);
+    warp::serve(routes).run(addr).await;
+}</code></pre></div>
+<h4 id="ch5-1-graceful">Graceful shutdown</h4>
+<p>warp provides a graceful shutdown future so a rolling deploy can drain in-flight requests. Await a termination signal and call it before dropping the server. Pair it with a readiness probe that checks the dependencies the service needs.</p>
+<div class="codeWrap"><pre><code>let (_, server) = warp::serve(routes)
+    .bind_with_graceful_shutdown(addr, async {
+        tokio::signal::unix::signal(SignalKind::terminate())
+            .unwrap().recv().await;
+    });
+server.await;</code></pre></div>
+<h3 id="ch5-2" data-toc>5.2 TLS and proxies</h3>
+<p class="topic-desc">Terminate TLS at a proxy unless you have a reason to do it in Rust.</p>
+<h4 id="ch5-2-proxy">A private application port</h4>
+<p>Run warp on localhost behind nginx or a load balancer. The proxy handles certificates and idle connections; the application handles routes. Preserve the original protocol in a header so redirects and generated URLs use https.</p>
+<div class="codeWrap"><pre><code>location / {
+    proxy_pass http://127.0.0.1:3030;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}</code></pre></div>
+<h4 id="ch5-2-native">When native TLS is needed</h4>
+<p>warp can serve with rustls when TLS must be in the process. That requires loading a certificate chain and key at startup and reloading them on rotation. A proxy is simpler for most deployments and centralises certificate management.</p>
+<div class="codeWrap"><pre><code>warp::serve(routes)
+    .tls()
+    .cert_path("tls/cert.pem")
+    .key_path("tls/key.pem")
+    .run(([0, 0, 0, 0], 3030))
+    .await;</code></pre></div>
+<h3 id="ch5-3" data-toc>5.3 Packaging and health</h3>
+<p class="topic-desc">A small image and a meaningful health route complete the service.</p>
+<h4 id="ch5-3-image">A reproducible image</h4>
+<p>Compile in a Rust stage and copy the binary into a slim runtime image. Configuration comes from environment variables, so the same image is promoted across environments. Run as a non-root user.</p>
+<div class="codeWrap"><pre><code>FROM rust:1.85 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN useradd -r app
+COPY --from=build /src/target/release/api /usr/local/bin/api
+USER app
+EXPOSE 3030
+CMD ["api"]</code></pre></div>
+<h4 id="ch5-3-health">Readiness that means something</h4>
+<p>A health route should check the pool and any dependency required to serve requests. Return 503 while unavailable so the orchestrator does not send traffic to a process that cannot answer. Keep it fast and unauthenticated.</p>
+<div class="codeWrap"><pre><code>let health = warp::path("health")
+    .and(warp::get())
+    .and(with_state(state))
+    .and_then(|st: AppState| async move {
+        if st.db.ping().await.is_ok() { Ok("ok") }
+        else { Err(warp::reject::custom(Unhealthy)) }
+    });</code></pre></div>
+<div class="tip"><strong>Recover health failures to 503.</strong> A custom rejection for health is useful only if recovery maps it to <code>503 Service Unavailable</code>. A generic 500 makes orchestrators retry in the wrong way.</div>
+</section>
+</main>
+
+<button id="toTop" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+  <span class="to-top-txt">Back to top</span>
+</button>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>Warp.</strong> One-page interactive textbook. Progress is saved in your browser (theme, last chapter). Open in any modern browser. No internet needed.</p>
+  </div>
+</footer>
+
+<script src="assets/shell.js" defer></script>
+</body>
+</html>

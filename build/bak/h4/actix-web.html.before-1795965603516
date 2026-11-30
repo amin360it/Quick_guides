@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-mode="default">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Actix Web - Rust Web Framework Guide</title>
+<meta name="description" content="Learn actix-web for Rust services: the App factory and workers, extractors, guards, middleware, shared data, error handling, in-memory tests and deployment.">
+<link rel="canonical" href="https://amin360it.github.io/quick-guides/actix-web.html">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="Amin360iT">
+<meta name="theme-color" content="#03122f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f8fd" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Amin360iT Quick Guides">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Actix Web - Rust Web Framework Guide">
+<meta property="og:description" content="Learn actix-web for Rust services: the App factory and workers, extractors, guards, middleware, shared data, error handling, in-memory tests and deployment.">
+<meta property="og:url" content="https://amin360it.github.io/quick-guides/actix-web.html">
+<meta property="og:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="Amin360iT Quick Guides - Software, Web &amp; Digital Solutions">
+<meta property="article:published_time" content="2026-01-01">
+<meta property="article:modified_time" content="2026-10-02">
+<meta property="article:section" content="Foundations">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@amin360it">
+<meta name="twitter:title" content="Actix Web - Rust Web Framework Guide">
+<meta name="twitter:description" content="Learn actix-web for Rust services: the App factory and workers, extractors, guards, middleware, shared data, error handling, in-memory tests and deployment.">
+<meta name="twitter:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://amin360it.github.io/quick-guides/actix-web.html#article","headline":"Actix Web - Rust Web Framework Guide","name":"Actix Web - Rust Web Framework Guide","description":"Learn actix-web for Rust services: the App factory and workers, extractors, guards, middleware, shared data, error handling, in-memory tests and deployment.","inLanguage":"en","url":"https://amin360it.github.io/quick-guides/actix-web.html","mainEntityOfPage":{"@type":"WebPage","@id":"https://amin360it.github.io/quick-guides/actix-web.html"},"image":"https://amin360it.github.io/quick-guides/assets/brand/hero.jpg","author":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides"},"publisher":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides","logo":{"@type":"ImageObject","url":"https://amin360it.github.io/quick-guides/assets/brand/logo.png"}},"datePublished":"2026-01-01","dateModified":"2026-10-02","articleSection":"Foundations","keywords":[],"wordCount":0,"proficiencyLevel":"Beginner","isAccessibleForFree":true,"hasPart":[]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://amin360it.github.io/quick-guides/index.html"},{"@type":"ListItem","position":2,"name":"Foundations","item":"https://amin360it.github.io/quick-guides/index.html#cat-foundations"},{"@type":"ListItem","position":3,"name":"Actix Web - Rust Web Framework Guide","item":"https://amin360it.github.io/quick-guides/actix-web.html"}]}]}</script>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/shell.css">
+<script>
+/* Resolve the theme and colour mode before first paint, so neither flashes. */
+
+(function(){try{var r=document.documentElement,s=localStorage.getItem('amin360it-theme'),d=(s==='dark'||s==='light')?s:'dark',m=localStorage.getItem('amin360it-mode');r.setAttribute('data-theme',d);r.setAttribute('data-mode',m||'default');}catch(e){}})();
+</script></head>
+
+<body>
+  <a class="am-skip" href="#content">Skip to content</a>
+
+<header class="top">
+  <button id="burger" class="btn" title="Menu" aria-label="Open table of contents">
+    <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="logo" href="index.html" title="Amin360iT Quick Guides - the whole library"><img class="logo-img" src="assets/brand/logo.png" alt="" width="179" height="160"><span class="logo-brand"><span class="logo-b1">Amin</span><span class="logo-b2">360iT</span></span><svg class="logo-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg><span class="vh">, </span><span class="logo-page">Actix Web</span></a>
+  <div class="spacer"></div>
+  <nav id="topnav" class="topnav" aria-label="Guide navigation"></nav>
+  <button id="themeBtn" class="btn" title="Toggle dark / light mode" aria-label="Toggle dark or light theme" aria-pressed="false">
+    <svg id="icSun" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>
+    <svg id="icMoon" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span id="themeLabel">Dark mode</span>
+  </button>
+  <div class="mode-wrap">
+    <button id="modeBtn" class="btn" title="Colour mode" aria-label="Colour mode" aria-haspopup="true" aria-expanded="false">
+      <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      <span id="modeSwatch" class="mode-swatch" aria-hidden="true"></span>
+      <span id="modeLabel">Amin360iT</span>
+    </button>
+    <div id="modePop" class="mode-pop" role="menu" aria-label="Colour mode" hidden></div>
+  </div>
+  <div id="progressBar"></div>
+</header>
+
+<aside id="sidebar"><div id="searchWrap">
+  <input id="search" type="text" placeholder="Search topics / chapters...">
+  </div>
+  <div id="tocCount"></div>
+  <nav id="toc" aria-label="Table of contents"><ul>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch1" data-target="ch1">1 · Orientation and a first server</a><ul>
+<li><a href="#ch1-1" data-target="ch1-1">1.1 The server and the App factory</a></li>
+<li><a href="#ch1-2" data-target="ch1-2">1.2 Handlers, responders and paths</a></li>
+<li><a href="#ch1-3" data-target="ch1-3">1.3 Workers, binding and backpressure</a></li>
+<li><a href="#ch1-4" data-target="ch1-4">1.4 Project shape and everyday commands</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch2" data-target="ch2">2 · Routing and guards</a><ul>
+<li><a href="#ch2-1" data-target="ch2-1">2.1 Scopes and nested services</a></li>
+<li><a href="#ch2-2" data-target="ch2-2">2.2 Guards and route priority</a></li>
+<li><a href="#ch2-3" data-target="ch2-3">2.3 Default services and error fallbacks</a></li>
+<li><a href="#ch2-4" data-target="ch2-4">2.4 Static files and resource naming</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch3" data-target="ch3">3 · Extractors and shared data</a><ul>
+<li><a href="#ch3-1" data-target="ch3-1">3.1 Path, query and payload extractors</a></li>
+<li><a href="#ch3-2" data-target="ch3-2">3.2 JSON and form bodies</a></li>
+<li><a href="#ch3-3" data-target="ch3-3">3.3 Application data</a></li>
+<li><a href="#ch3-4" data-target="ch3-4">3.4 Request extensions and identity</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch4" data-target="ch4">4 · Middleware and configuration</a><ul>
+<li><a href="#ch4-1" data-target="ch4-1">4.1 Built-in middleware</a></li>
+<li><a href="#ch4-2" data-target="ch4-2">4.2 Custom middleware</a></li>
+<li><a href="#ch4-3" data-target="ch4-3">4.3 Configuration sources</a></li>
+<li><a href="#ch4-4" data-target="ch4-4">4.4 Keep-alive and body limits</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch5" data-target="ch5">5 · Errors, testing and deployment</a><ul>
+<li><a href="#ch5-1" data-target="ch5-1">5.1 Application errors</a></li>
+<li><a href="#ch5-2" data-target="ch5-2">5.2 Testing without a port</a></li>
+<li><a href="#ch5-3" data-target="ch5-3">5.3 Shutdown and deployment</a></li>
+</ul></li>
+</ul></nav>
+</aside>
+
+<main id="content">
+<h1 class="am-band">
+      <span class="am-band-t">Actix Web</span>
+      <span class="am-band-s">5 chapters &middot; 24 topics &middot; 38 code samples &middot; works offline</span>
+    </h1>
+<section class="chapter">
+<h2 id="ch1" data-toc>1 · Orientation and a first server</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 1 · Orientation and a first server</button><div class="ch-toc-list"><a href="#ch1-1">1.1 The server and the App factory</a><a href="#ch1-2">1.2 Handlers, responders and paths</a><a href="#ch1-3">1.3 Workers, binding and backpressure</a><a href="#ch1-4">1.4 Project shape and everyday commands</a></div></div>
+<p class="topic-desc">actix-web is built on the Actix actor runtime and a multi-threaded HTTP server. It gives you an App factory, typed extractors and a middleware chain. This chapter gets a service running and explains what the runtime owns.</p>
+<h3 id="ch1-1" data-toc>1.1 The server and the App factory</h3>
+<p class="topic-desc">HttpServer owns the listener and worker threads; App is built once per worker. Understanding that boundary explains why shared data must be cloneable and why startup work belongs outside the factory.</p>
+<h4 id="ch1-1-runtime">Why the runtime matters</h4>
+<p>Actix Web runs on the Actix actor system, which is built on Tokio. The server accepts connections and hands requests to worker threads, each with its own App instance. Handlers are ordinary async functions, so a database client or an HTTP client should be created once and cloned into shared data rather than built inside a request.</p>
+<div class="codeWrap"><pre><code>use actix_web::{get, App, HttpResponse, HttpServer, Responder};
+
+#[get("/")]
+async fn hello() -> impl Responder {
+    HttpResponse::Ok().body("hello from actix-web")
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result&lt;()&gt; {
+    HttpServer::new(|| App::new().service(hello))
+        .bind(("127.0.0.1", 8080))?
+        .run()
+        .await
+}</code></pre></div>
+<h4 id="ch1-1-factory">The factory runs more than once</h4>
+<p>The closure passed to HttpServer::new is called for every worker. It is the wrong place to open a database pool or read a large file, because that work would be repeated. Build expensive resources in main and pass them into the factory with web::Data.</p>
+<div class="codeWrap"><pre><code>let pool = build_pool().await?;
+
+HttpServer::new(move || {
+    App::new()
+        .app_data(web::Data::new(pool.clone()))
+        .service(hello)
+})
+.bind(("0.0.0.0", 8080))?
+.run()
+.await</code></pre></div>
+<div class="warn"><strong>Do not capture a non-clone resource by reference.</strong> The factory closure must be <code>Send + Clone</code> and live for the whole server lifetime. Capturing a local borrow will not compile; clone an <code>Arc</code> or a pool handle instead.</div>
+<h3 id="ch1-2" data-toc>1.2 Handlers, responders and paths</h3>
+<p class="topic-desc">A handler returns a Responder. Attribute macros attach it to a path and method, while the function signature names the data it needs.</p>
+<h4 id="ch1-2-macros">Attribute routing</h4>
+<p>Macros such as <code>#[get]</code> and <code>#[post]</code> generate the route registration at compile time. They keep path strings next to the handler they invoke. For dynamic groups, the builder API with <code>web::scope</code> and <code>route</code> is more flexible.</p>
+<div class="codeWrap"><pre><code>use actix_web::{get, post, web, HttpResponse};
+
+#[get("/users/{id}")]
+async fn get_user(path: web::Path&lt;u64&gt;) -> HttpResponse {
+    HttpResponse::Ok().json(json!({ "id": *path }))
+}
+
+#[post("/users")]
+async fn create_user(body: String) -> HttpResponse {
+    HttpResponse::Created().body(body)
+}</code></pre></div>
+<h4 id="ch1-2-responder">Choosing a response type</h4>
+<p>Returning <code>String</code>, <code>Json&lt;T&gt;</code>, or <code>HttpResponse</code> are all valid because each implements Responder. Use <code>HttpResponse</code> when you need to set status and headers explicitly; use typed values when the response shape is obvious from the return type.</p>
+<div class="codeWrap"><pre><code>use actix_web::web::Json;
+
+async fn list() -> Json&lt;Vec&lt;User&gt;&gt; {
+    Json(vec![User { id: 1, name: "alpha".into() }])
+}
+
+async fn no_content() -> HttpResponse {
+    HttpResponse::NoContent().finish()
+}</code></pre></div>
+<h3 id="ch1-3" data-toc>1.3 Workers, binding and backpressure</h3>
+<p class="topic-desc">The worker count and bind address are server-level decisions. Tune them deliberately rather than accepting defaults in production.</p>
+<h4 id="ch1-3-workers">How many workers</h4>
+<p>Workers are OS threads running async executors. The default follows the available parallelism, which is a reasonable starting point. Fewer workers reduce context switching on small machines; more workers help when handlers perform blocking work that cannot be made async.</p>
+<div class="codeWrap"><pre><code>HttpServer::new(move || App::new().app_data(shared.clone()))
+    .workers(4)
+    .bind(("0.0.0.0", 8080))?
+    .run()
+    .await</code></pre></div>
+<div class="tip"><strong>Move blocking work off the async thread.</strong> Use <code>web::block</code> for CPU-heavy or synchronous library calls. A blocking handler occupies a worker and raises latency for every request behind it.</div>
+<h4 id="ch1-3-block">Blocking safely</h4>
+<p><code>web::block</code> moves a closure onto a thread pool and returns a future. Errors from the closure become an error you can map into an HTTP response. Use it for synchronous database drivers or compression, not for a few microseconds of arithmetic.</p>
+<div class="codeWrap"><pre><code>async fn compress(body: String) -> Result&lt;Vec&lt;u8&gt;, actix_web::Error&gt; {
+    web::block(move || compress_sync(&amp;body))
+        .await
+        .map_err(actix_web::error::ErrorInternalServerError)
+}</code></pre></div>
+<h3 id="ch1-4" data-toc>1.4 Project shape and everyday commands</h3>
+<p class="topic-desc">A small module layout and a repeatable command list make the service easy to hand to another engineer.</p>
+<h4 id="ch1-4-layout">Modules with clear jobs</h4>
+<p>Keep route registration in one function, handlers in small modules, and the error type beside the state type. Tests should call the same App builder as the binary, so they cannot silently exercise different middleware or guards.</p>
+<div class="codeWrap"><pre><code>src/
+  main.rs       # server, bind, shutdown
+  app.rs        # configure_app(cfg, data)
+  error.rs      # AppError + ResponseError
+  handlers/
+    mod.rs
+    users.rs
+tests/
+  users.rs</code></pre></div>
+<h4 id="ch1-4-commands">The development loop</h4>
+<p>Run formatting and clippy on every change, then the test suite with all features. A release build is only needed for measurement or deployment; debug builds are fast enough for ordinary development.</p>
+<div class="codeWrap"><pre><code>$ cargo fmt --all
+$ cargo clippy --all-targets -- -D warnings
+$ cargo test --all-features
+$ cargo run
+$ cargo build --release</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch2" data-toc>2 · Routing and guards</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 2 · Routing and guards</button><div class="ch-toc-list"><a href="#ch2-1">2.1 Scopes and nested services</a><a href="#ch2-2">2.2 Guards and route priority</a><a href="#ch2-3">2.3 Default services and error fallbacks</a><a href="#ch2-4">2.4 Static files and resource naming</a></div></div>
+<p class="topic-desc">Actix Web offers attribute routes and a builder API. This chapter covers scopes, guards and the order in which routes are matched.</p>
+<h3 id="ch2-1" data-toc>2.1 Scopes and nested services</h3>
+<p class="topic-desc">A scope groups routes under a prefix and can carry its own middleware and guards.</p>
+<h4 id="ch2-1-scope">Grouping related routes</h4>
+<p>A scope keeps a prefix in one place. Register user routes as <code>/users</code> once, then add handlers with relative paths. Middleware attached to the scope applies only to those routes, which is cleaner than checking the path inside every handler.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .service(
+        web::scope("/api")
+            .service(list_users)
+            .service(create_user)
+            .service(web::scope("/admin").service(admin_jobs))
+    )</code></pre></div>
+<h4 id="ch2-1-config">Configuration functions</h4>
+<p>A configure function groups registrations without forcing everything into one file. It receives a <code>&amp;mut web::ServiceConfig</code> and can be reused by the binary and by tests. This is the simplest way to keep a large App definition readable.</p>
+<div class="codeWrap"><pre><code>fn users_config(cfg: &amp;mut web::ServiceConfig) {
+    cfg.service(list_users)
+       .service(get_user)
+       .service(create_user);
+}
+
+App::new().configure(users_config);</code></pre></div>
+<h3 id="ch2-2" data-toc>2.2 Guards and route priority</h3>
+<p class="topic-desc">Guards decide whether a route is eligible before extraction runs.</p>
+<h4 id="ch2-2-guard">Header and method guards</h4>
+<p>A guard can inspect method, headers or content type. The first matching route wins, so put specific routes before general ones. A route guarded by a header that is missing simply does not match, and the next route is tried.</p>
+<div class="codeWrap"><pre><code>use actix_web::guard;
+
+App::new()
+    .route("/data",
+        web::get()
+            .guard(guard::Header("accept", "application/json"))
+            .to(json_data))
+    .route("/data", web::get().to(html_data))</code></pre></div>
+<h4 id="ch2-2-order">Specific before general</h4>
+<p>Dynamic segments can swallow literal paths if registered first. Register <code>/users/me</code> before <code>/users/{id}</code>, or guard the identifier route so it rejects the literal. Route order is part of the program, not an implementation detail.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .route("/users/me", web::get().to(current_user))
+    .route("/users/{id}", web::get().to(get_user))
+    .default_service(web::route().to(not_found));</code></pre></div>
+<h3 id="ch2-3" data-toc>2.3 Default services and error fallbacks</h3>
+<p class="topic-desc">Unmatched requests and extraction failures should produce the same error shape as application errors.</p>
+<h4 id="ch2-3-default">One not-found response</h4>
+<p>A default service handles requests no route accepted. Use it to return JSON rather than the framework default, especially for APIs whose clients parse every error body. Keep the handler async so it can log or enrich the response.</p>
+<div class="codeWrap"><pre><code>async fn not_found() -> HttpResponse {
+    HttpResponse::NotFound().json(json!({ "error": "not found" }))
+}
+
+App::new().default_service(web::route().to(not_found));</code></pre></div>
+<h4 id="ch2-3-error">Service-level error handlers</h4>
+<p>An error handler registered on the App can convert framework errors into a consistent body. This covers failures raised before a handler runs, such as a payload that cannot be decoded. Keep the mapping tied to status codes and log the original error.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .service(users_config)
+    .wrap(middleware::Logger::default())
+    .service(web::resource("/health").route(web::get().to(health)))</code></pre></div>
+<h3 id="ch2-4" data-toc>2.4 Static files and resource naming</h3>
+<p class="topic-desc">Static assets are a service too; mounting them under a prefix keeps API routes unambiguous.</p>
+<h4 id="ch2-4-files">Serving a directory</h4>
+<p>Use the built-in Files service for a directory and register it at a fixed prefix. It handles content types and index files. Do not implement your own path concatenation from user input; the service already resolves paths within its configured root.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .service(Files::new("/static", "./public").index_files(false))
+    .service(web::scope("/api").configure(api_config))</code></pre></div>
+<h4 id="ch2-4-naming">Naming resources consistently</h4>
+<p>A predictable URL vocabulary makes routing easier to reason about. Use plural collection names, identifiers as single path segments, and verbs only when an action is not a simple CRUD operation. Keep the same names in tests so route changes are visible immediately.</p>
+<div class="codeWrap"><pre><code>// GET    /v1/users
+// POST   /v1/users
+// GET    /v1/users/{id}
+// PATCH  /v1/users/{id}
+// DELETE /v1/users/{id}
+
+web::scope("/v1").configure(users_config)</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch3" data-toc>3 · Extractors and shared data</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 3 · Extractors and shared data</button><div class="ch-toc-list"><a href="#ch3-1">3.1 Path, query and payload extractors</a><a href="#ch3-2">3.2 JSON and form bodies</a><a href="#ch3-3">3.3 Application data</a><a href="#ch3-4">3.4 Request extensions and identity</a></div></div>
+<p class="topic-desc">Extractors turn requests into typed arguments. This chapter covers paths, query strings, JSON, forms and application data.</p>
+<h3 id="ch3-1" data-toc>3.1 Path, query and payload extractors</h3>
+<p class="topic-desc">Each extractor validates one part of the request before the handler runs.</p>
+<h4 id="ch3-1-path">Typed path values</h4>
+<p><code>web::Path&lt;T&gt;</code> parses a captured segment into T. A parse failure is rejected before the handler, so the function body can assume a valid identifier. For several segments, use a tuple or a struct with serde derives.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct UserPath { team: String, id: u64 }
+
+#[get("/teams/{team}/users/{id}")]
+async fn member(path: web::Path&lt;UserPath&gt;) -> HttpResponse {
+    HttpResponse::Ok().json(&amp;*path)
+}</code></pre></div>
+<h4 id="ch3-1-query">Query strings with defaults</h4>
+<p>A query extractor deserializes the query string. Use <code>Option&lt;T&gt;</code> for absent values and <code>#[serde(default)]</code> when absence has a defined meaning. Unknown parameters are ignored by default, which lets clients add fields without breaking the server.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct Page { #[serde(default = "default_limit")] limit: usize }
+fn default_limit() -&gt; usize { 20 }
+
+#[get("/items")]
+async fn items(query: web::Query&lt;Page&gt;) -> String {
+    format!("limit={}", query.limit)
+}</code></pre></div>
+<h3 id="ch3-2" data-toc>3.2 JSON and form bodies</h3>
+<p class="topic-desc">Payload extractors read the body and decode it with serde.</p>
+<h4 id="ch3-2-json">JSON input</h4>
+<p><code>web::Json&lt;T&gt;</code> checks the content type and deserializes the body. A malformed body becomes a 400 with a framework error body. For a custom response, extract <code>Result&lt;Json&lt;T&gt;, Error&gt;</code> and map the error in the handler.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct CreateUser { name: String, email: String }
+
+#[post("/users")]
+async fn create(body: web::Json&lt;CreateUser&gt;) -> HttpResponse {
+    HttpResponse::Created().json(&amp;*body)
+}</code></pre></div>
+<h4 id="ch3-2-forms">Form input and limits</h4>
+<p>Form extraction works the same way for <code>application/x-www-form-urlencoded</code>. Set a payload limit on the App so a large body is rejected before it is buffered in memory. Configure the limit for a route when only one endpoint accepts large uploads.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .app_data(web::PayloadConfig::new(1024 * 1024))
+    .service(create_user)
+    .service(upload);</code></pre></div>
+<div class="note"><strong>Body extractors consume the stream.</strong> Only one extractor may read the body. Put payload extractors last and read raw bytes with <code>web::Bytes</code> when you need to inspect them yourself.</div>
+<h3 id="ch3-3" data-toc>3.3 Application data</h3>
+<p class="topic-desc">Shared state is injected once per worker with app_data and read with Data.</p>
+<h4 id="ch3-3-data">Creating and reading shared data</h4>
+<p>Wrap a cloneable resource in <code>web::Data</code> before the server starts and extract <code>web::Data&lt;T&gt;</code> in handlers. The wrapper is an Arc internally, so extraction is cheap. Do not put per-request values in app data; use extensions for those.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct AppState { db: PgPool, config: Config }
+
+async fn health(data: web::Data&lt;AppState&gt;) -> HttpResponse {
+    if data.db.is_closed() {
+        HttpResponse::ServiceUnavailable().finish()
+    } else {
+        HttpResponse::Ok().finish()
+    }
+}</code></pre></div>
+<h4 id="ch3-3-scope-data">Scoped data</h4>
+<p>Data registered on a scope is visible only to that scope. That is useful when an admin area needs a separate client or a different configuration. If two subsystems need genuinely different types, give each scope its own data rather than merging them into one struct.</p>
+<div class="codeWrap"><pre><code>web::scope("/reports")
+    .app_data(web::Data::new(report_client))
+    .service(report)
+    .service(export);</code></pre></div>
+<h3 id="ch3-4" data-toc>3.4 Request extensions and identity</h3>
+<p class="topic-desc">Per-request data travels in extensions, populated by middleware and read by handlers.</p>
+<h4 id="ch3-4-extensions">Adding a request identifier</h4>
+<p>Middleware can insert a value into request extensions with <code>req.extensions_mut().insert</code>. A handler extracts it with <code>web::ReqData&lt;T&gt;</code>. This keeps identity out of handler signatures that should not care about it.</p>
+<div class="codeWrap"><pre><code>async fn trace(req: Request, srv: Next) -> HttpResponse {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut req = req;
+    req.extensions_mut().insert(RequestId(id.clone()));
+    let mut res = srv.call(req).await.unwrap();
+    res.headers_mut().insert("x-request-id", id.parse().unwrap());
+    res
+}</code></pre></div>
+<h4 id="ch3-4-identity">Authenticated principals</h4>
+<p>An authentication middleware can validate a token and insert a principal. Handlers that need it extract ReqData; handlers that do not remain unchanged. Always reject on token failure in middleware rather than letting a handler forget to check.</p>
+<div class="codeWrap"><pre><code>async fn me(user: web::ReqData&lt;Principal&gt;) -> HttpResponse {
+    HttpResponse::Ok().json(&amp;*user)
+}
+
+// Middleware inserts Principal after validating the bearer token.</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch4" data-toc>4 · Middleware and configuration</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 4 · Middleware and configuration</button><div class="ch-toc-list"><a href="#ch4-1">4.1 Built-in middleware</a><a href="#ch4-2">4.2 Custom middleware</a><a href="#ch4-3">4.3 Configuration sources</a><a href="#ch4-4">4.4 Keep-alive and body limits</a></div></div>
+<p class="topic-desc">Middleware wraps the App or a scope. Configuration files and environment variables keep deployments reproducible.</p>
+<h3 id="ch4-1" data-toc>4.1 Built-in middleware</h3>
+<p class="topic-desc">Logging, compression and CORS are wrappers around the application or a scope.</p>
+<h4 id="ch4-1-logger">Request logging</h4>
+<p><code>middleware::Logger</code> records method, path, status and duration. Put it on the App so it sees every route. Custom format strings are available, but the default is enough until you have a log pipeline to consume structured events.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .wrap(middleware::Logger::default())
+    .wrap(middleware::Compress::default())
+    .configure(api_config)</code></pre></div>
+<h4 id="ch4-1-cors">CORS with explicit origins</h4>
+<p>Build a CORS factory from trusted origins and methods. A wildcard origin cannot be combined with credentials, so production APIs that use cookies must name each origin. Apply CORS at the App level when the whole API is browser-facing.</p>
+<div class="codeWrap"><pre><code>let cors = middleware::Cors::new()
+    .allowed_origin("https://app.example.com")
+    .allowed_methods(vec!["GET", "POST"])
+    .allowed_headers(vec![AUTHORIZATION, CONTENT_TYPE])
+    .finish();
+
+App::new().wrap(cors);</code></pre></div>
+<h3 id="ch4-2" data-toc>4.2 Custom middleware</h3>
+<p class="topic-desc">Implement Transform and Service when a policy needs more than a closure.</p>
+<h4 id="ch4-2-transform">The Transform pair</h4>
+<p>A middleware is a Transform that creates a Service wrapping the next service. The wrapper can inspect the request before calling <code>srv.call(req)</code> and modify the response afterwards. Keep the type specific to one policy so it can be tested in isolation.</p>
+<div class="codeWrap"><pre><code>impl&lt;S, B&gt; Transform&lt;S&gt; for RequestId
+where S: Service&lt;Request, Response = ServiceResponse&lt;B&gt;, Error = Error&gt;, S::Future: 'static {
+    type Response = S::Response;
+    type Error = S::Error;
+    type Service = RequestIdService&lt;S&gt;;
+    type Future = Ready&lt;Result&lt;Self::Service, TransformError&lt;S::Error&gt;&gt;&gt;;
+}</code></pre></div>
+<h4 id="ch4-2-order">Wrap order is execution order</h4>
+<p>The last wrapper added is the outermost one. Put logging outermost so it observes errors from every inner layer, and put authentication inside it so rejected requests are still logged. Document the order in a comment; it is easy to reverse by accident.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .wrap(middleware::Logger::default())      // outermost
+    .wrap(middleware::from_fn(authenticate))
+    .wrap(middleware::Compress::default())    // innermost</code></pre></div>
+<h3 id="ch4-3" data-toc>4.3 Configuration sources</h3>
+<p class="topic-desc">Read configuration once at startup and pass it into the factory.</p>
+<h4 id="ch4-3-env">Environment first</h4>
+<p>Environment variables are the simplest portable configuration source for a containerised service. Parse them into a typed struct at startup, fail fast on missing values, and keep defaults in one place. Handlers should never read <code>std::env</code> directly.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct Config { database_url: String, port: u16 }
+
+impl Config {
+    fn from_env() -&gt; Result&lt;Self, config::ConfigError&gt; {
+        Ok(Self {
+            database_url: std::env::var("DATABASE_URL")?,
+            port: std::env::var("PORT")?.parse().unwrap_or(8080),
+        })
+    }
+}</code></pre></div>
+<h4 id="ch4-3-files">Files for local development</h4>
+<p>A checked-in example configuration file documents every setting without shipping secrets. Load it only when an explicit environment says to, and keep the production path environment-only. Never commit a real credentials file.</p>
+<div class="codeWrap"><pre><code>// config.example.toml
+[server]
+host = "127.0.0.1"
+port = 8080
+
+[database]
+url = "postgres://localhost/dev"</code></pre></div>
+<h3 id="ch4-4" data-toc>4.4 Keep-alive and body limits</h3>
+<p class="topic-desc">Server-level limits protect the process from slow or oversized requests.</p>
+<h4 id="ch4-4-keepalive">Connection timeouts</h4>
+<p>Keep-alive keeps connections open for reuse, which helps latency. A finite keep-alive timeout prevents idle clients from holding descriptors forever. Set it with the server builder according to your load balancer timeout, not longer.</p>
+<div class="codeWrap"><pre><code>HttpServer::new(app_factory)
+    .keep_alive(Duration::from_secs(15))
+    .client_request_timeout(Duration::from_secs(30))
+    .bind(("0.0.0.0", 8080))?</code></pre></div>
+<h4 id="ch4-4-limits">Request size</h4>
+<p>A body limit is a memory boundary. Set a small default for JSON APIs and a larger one only on upload routes. Return a clear 413 when the limit is exceeded so clients do not retry forever.</p>
+<div class="codeWrap"><pre><code>App::new()
+    .app_data(web::JsonConfig::default().limit(256 * 1024))
+    .app_data(web::PayloadConfig::new(8 * 1024 * 1024))
+    .configure(api_config)</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch5" data-toc>5 · Errors, testing and deployment</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 5 · Errors, testing and deployment</button><div class="ch-toc-list"><a href="#ch5-1">5.1 Application errors</a><a href="#ch5-2">5.2 Testing without a port</a><a href="#ch5-3">5.3 Shutdown and deployment</a></div></div>
+<p class="topic-desc">A single error type, in-memory tests and a clean shutdown make the service operable.</p>
+<h3 id="ch5-1" data-toc>5.1 Application errors</h3>
+<p class="topic-desc">Implement ResponseError once and let handlers return Result.</p>
+<h4 id="ch5-1-error">One enum, one response shape</h4>
+<p>Define an enum for expected failures, derive thiserror, and implement ResponseError to build an HttpResponse. Each variant owns its status code and message. Handlers then use <code>?</code> and never construct an error response by hand.</p>
+<div class="codeWrap"><pre><code>#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("not found")] NotFound,
+    #[error("database: {0}")] Database(#[from] sqlx::Error),
+}
+
+impl ResponseError for AppError {
+    fn error_response(&amp;self) -&gt; HttpResponse {
+        HttpResponse::build(self.status_code()).json(json!({ "error": self.to_string() }))
+    }
+}</code></pre></div>
+<h4 id="ch5-1-status">Choosing status codes</h4>
+<p>Map missing resources to 404, invalid input to 400 or 422, authentication failures to 401, and authorization failures to 403. Unexpected errors become 500 and must be logged with context. A consistent mapping makes client code much simpler.</p>
+<div class="codeWrap"><pre><code>match find_user(id).await {
+    Some(user) =&gt; Ok(Json(user)),
+    None =&gt; Err(AppError::NotFound),
+}</code></pre></div>
+<h3 id="ch5-2" data-toc>5.2 Testing without a port</h3>
+<p class="topic-desc">Actix Web can drive an App in memory with a request builder.</p>
+<h4 id="ch5-2-init">Building a test service</h4>
+<p>Use <code>test::init_service</code> with the same App builder used in main. Requests are built with <code>TestRequest</code>, and responses are read with <code>test::read_body_json</code>. The whole test runs without binding a socket.</p>
+<div class="codeWrap"><pre><code>#[actix_web::test]
+async fn health_ok() {
+    let app = test::init_service(App::new().service(health)).await;
+    let req = TestRequest::get().uri("/health").to_request();
+    let resp = test::call_service(&amp;app, req).await;
+    assert!(resp.status().is_success());
+}</code></pre></div>
+<h4 id="ch5-2-json-tests">Asserting JSON</h4>
+<p>Decode the body into a typed value or a serde_json::Value and assert on fields. Avoid comparing whole body strings; adding a field should not require rewriting every test. Keep a helper that builds a JSON request with the right content type.</p>
+<div class="codeWrap"><pre><code>let req = TestRequest::post()
+    .uri("/users")
+    .insert_header(("content-type", "application/json"))
+    .set_json(json!({ "name": "alpha" }))
+    .to_request();
+let created: User = test::read_body_json(resp).await;</code></pre></div>
+<h3 id="ch5-3" data-toc>5.3 Shutdown and deployment</h3>
+<p class="topic-desc">Signal handling and a small image make the service safe to deploy.</p>
+<h4 id="ch5-3-shutdown">Graceful stop</h4>
+<p>Actix Web drains in-flight requests when the server future is stopped. Await a termination signal before dropping the server so a rolling deploy does not cut requests in half. Pair this with a readiness endpoint the orchestrator can poll.</p>
+<div class="codeWrap"><pre><code>let server = HttpServer::new(app_factory)
+    .bind(("0.0.0.0", 8080))?
+    .run();
+
+tokio::signal::unix::signal(SignalKind::terminate())?
+    .recv()
+    .await;
+server.stop(true).await;</code></pre></div>
+<h4 id="ch5-3-image">A reproducible image</h4>
+<p>Compile in a Rust builder stage and copy only the binary into a slim runtime image. Run as a non-root user, expose one port and pass configuration by environment. The same image should work in staging and production.</p>
+<div class="codeWrap"><pre><code>FROM rust:1.85 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN useradd -r app
+COPY --from=build /src/target/release/api /usr/local/bin/api
+USER app
+EXPOSE 8080
+CMD ["api"]</code></pre></div>
+<div class="tip"><strong>Readiness before traffic.</strong> A readiness handler should check the database pool and return 503 while it is unavailable. A process that is listening before it is ready causes more deploy failures than one that starts a little later.</div>
+</section>
+</main>
+
+<button id="toTop" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+  <span class="to-top-txt">Back to top</span>
+</button>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>Actix Web.</strong> One-page interactive textbook. Progress is saved in your browser (theme, last chapter). Open in any modern browser. No internet needed.</p>
+  </div>
+</footer>
+
+<script src="assets/shell.js" defer></script>
+</body>
+</html>

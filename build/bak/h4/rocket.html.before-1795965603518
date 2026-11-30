@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-mode="default">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rocket - Rust Web Framework Guide</title>
+<meta name="description" content="Learn Rocket for Rust web apps: typed routes and macros, request guards, fairings, managed state, forms and JSON, catchers, local async tests and deployment.">
+<link rel="canonical" href="https://amin360it.github.io/quick-guides/rocket.html">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="Amin360iT">
+<meta name="theme-color" content="#03122f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f8fd" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Amin360iT Quick Guides">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Rocket - Rust Web Framework Guide">
+<meta property="og:description" content="Learn Rocket for Rust web apps: typed routes and macros, request guards, fairings, managed state, forms and JSON, catchers, local async tests and deployment.">
+<meta property="og:url" content="https://amin360it.github.io/quick-guides/rocket.html">
+<meta property="og:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="Amin360iT Quick Guides - Software, Web &amp; Digital Solutions">
+<meta property="article:published_time" content="2026-01-01">
+<meta property="article:modified_time" content="2026-10-02">
+<meta property="article:section" content="Foundations">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@amin360it">
+<meta name="twitter:title" content="Rocket - Rust Web Framework Guide">
+<meta name="twitter:description" content="Learn Rocket for Rust web apps: typed routes and macros, request guards, fairings, managed state, forms and JSON, catchers, local async tests and deployment.">
+<meta name="twitter:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://amin360it.github.io/quick-guides/rocket.html#article","headline":"Rocket - Rust Web Framework Guide","name":"Rocket - Rust Web Framework Guide","description":"Learn Rocket for Rust web apps: typed routes and macros, request guards, fairings, managed state, forms and JSON, catchers, local async tests and deployment.","inLanguage":"en","url":"https://amin360it.github.io/quick-guides/rocket.html","mainEntityOfPage":{"@type":"WebPage","@id":"https://amin360it.github.io/quick-guides/rocket.html"},"image":"https://amin360it.github.io/quick-guides/assets/brand/hero.jpg","author":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides"},"publisher":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides","logo":{"@type":"ImageObject","url":"https://amin360it.github.io/quick-guides/assets/brand/logo.png"}},"datePublished":"2026-01-01","dateModified":"2026-10-02","articleSection":"Foundations","keywords":[],"wordCount":0,"proficiencyLevel":"Beginner","isAccessibleForFree":true,"hasPart":[]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://amin360it.github.io/quick-guides/index.html"},{"@type":"ListItem","position":2,"name":"Foundations","item":"https://amin360it.github.io/quick-guides/index.html#cat-foundations"},{"@type":"ListItem","position":3,"name":"Rocket - Rust Web Framework Guide","item":"https://amin360it.github.io/quick-guides/rocket.html"}]}]}</script>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/shell.css">
+<script>
+/* Resolve the theme and colour mode before first paint, so neither flashes. */
+
+(function(){try{var r=document.documentElement,s=localStorage.getItem('amin360it-theme'),d=(s==='dark'||s==='light')?s:'dark',m=localStorage.getItem('amin360it-mode');r.setAttribute('data-theme',d);r.setAttribute('data-mode',m||'default');}catch(e){}})();
+</script></head>
+
+<body>
+  <a class="am-skip" href="#content">Skip to content</a>
+
+<header class="top">
+  <button id="burger" class="btn" title="Menu" aria-label="Open table of contents">
+    <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="logo" href="index.html" title="Amin360iT Quick Guides - the whole library"><img class="logo-img" src="assets/brand/logo.png" alt="" width="179" height="160"><span class="logo-brand"><span class="logo-b1">Amin</span><span class="logo-b2">360iT</span></span><svg class="logo-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg><span class="vh">, </span><span class="logo-page">Rocket</span></a>
+  <div class="spacer"></div>
+  <nav id="topnav" class="topnav" aria-label="Guide navigation"></nav>
+  <button id="themeBtn" class="btn" title="Toggle dark / light mode" aria-label="Toggle dark or light theme" aria-pressed="false">
+    <svg id="icSun" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>
+    <svg id="icMoon" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span id="themeLabel">Dark mode</span>
+  </button>
+  <div class="mode-wrap">
+    <button id="modeBtn" class="btn" title="Colour mode" aria-label="Colour mode" aria-haspopup="true" aria-expanded="false">
+      <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      <span id="modeSwatch" class="mode-swatch" aria-hidden="true"></span>
+      <span id="modeLabel">Amin360iT</span>
+    </button>
+    <div id="modePop" class="mode-pop" role="menu" aria-label="Colour mode" hidden></div>
+  </div>
+  <div id="progressBar"></div>
+</header>
+
+<aside id="sidebar"><div id="searchWrap">
+  <input id="search" type="text" placeholder="Search topics / chapters...">
+  </div>
+  <div id="tocCount"></div>
+  <nav id="toc" aria-label="Table of contents"><ul>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch1" data-target="ch1">1 · Orientation and a first launch</a><ul>
+<li><a href="#ch1-1" data-target="ch1-1">1.1 What Rocket provides</a></li>
+<li><a href="#ch1-2" data-target="ch1-2">1.2 Routes, mounts and dynamic segments</a></li>
+<li><a href="#ch1-3" data-target="ch1-3">1.3 Managed state and startup</a></li>
+<li><a href="#ch1-4" data-target="ch1-4">1.4 Project shape and commands</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch2" data-target="ch2">2 · Typed routes and request guards</a><ul>
+<li><a href="#ch2-1" data-target="ch2-1">2.1 Route macros and ranking</a></li>
+<li><a href="#ch2-2" data-target="ch2-2">2.2 Request guards</a></li>
+<li><a href="#ch2-3" data-target="ch2-3">2.3 Cookies and sessions</a></li>
+<li><a href="#ch2-4" data-target="ch2-4">2.4 Catchers and error responses</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch3" data-target="ch3">3 · Data, state and fairings</a><ul>
+<li><a href="#ch3-1" data-target="ch3-1">3.1 Forms, JSON and raw bodies</a></li>
+<li><a href="#ch3-2" data-target="ch3-2">3.2 Limits and streaming</a></li>
+<li><a href="#ch3-3" data-target="ch3-3">3.3 Fairings</a></li>
+<li><a href="#ch3-4" data-target="ch3-4">3.4 Configuration and state boundaries</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch4" data-target="ch4">4 · Testing and debugging</a><ul>
+<li><a href="#ch4-1" data-target="ch4-1">4.1 Asynchronous local clients</a></li>
+<li><a href="#ch4-2" data-target="ch4-2">4.2 Testing guards and errors</a></li>
+<li><a href="#ch4-3" data-target="ch4-3">4.3 Debugging route collisions</a></li>
+<li><a href="#ch4-4" data-target="ch4-4">4.4 Configuration in tests</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch5" data-target="ch5">5 · Production deployment</a><ul>
+<li><a href="#ch5-1" data-target="ch5-1">5.1 Building for release</a></li>
+<li><a href="#ch5-2" data-target="ch5-2">5.2 Reverse proxy and TLS</a></li>
+<li><a href="#ch5-3" data-target="ch5-3">5.3 Health, shutdown and operations</a></li>
+</ul></li>
+</ul></nav>
+</aside>
+
+<main id="content">
+<h1 class="am-band">
+      <span class="am-band-t">Rocket</span>
+      <span class="am-band-s">5 chapters &middot; 24 topics &middot; 38 code samples &middot; works offline</span>
+    </h1>
+<section class="chapter">
+<h2 id="ch1" data-toc>1 · Orientation and a first launch</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 1 · Orientation and a first launch</button><div class="ch-toc-list"><a href="#ch1-1">1.1 What Rocket provides</a><a href="#ch1-2">1.2 Routes, mounts and dynamic segments</a><a href="#ch1-3">1.3 Managed state and startup</a><a href="#ch1-4">1.4 Project shape and commands</a></div></div>
+<p class="topic-desc">Rocket emphasises type-driven routes and a batteries-included developer loop. This chapter creates a launchable app and explains what the build, mount and launch macros do.</p>
+<h3 id="ch1-1" data-toc>1.1 What Rocket provides</h3>
+<p class="topic-desc">Rocket supplies routing, managed state, request guards, fairings and configuration in one crate. The trade is more framework structure than a thin stack like axum.</p>
+<h4 id="ch1-1-stack">The pieces you get</h4>
+<p>A Rocket application is a <code>Rocket</code> instance assembled with builders: routes are attached with <code>mount</code>, state with <code>manage</code>, and cross-cutting behaviour with <code>attach</code>. The macros generate registration code from the handler signature, so a route declaration reads like the URL it serves.</p>
+<div class="codeWrap"><pre><code>use rocket::{get, launch, routes};
+
+#[get("/")]
+fn index() -&gt; &amp;'static str {
+    "hello from rocket"
+}
+
+#[launch]
+fn rocket() -&gt; _ {
+    rocket::build().mount("/", routes![index])
+}</code></pre></div>
+<h4 id="ch1-1-async">Async without ceremony</h4>
+<p>Handlers may be synchronous or async. The framework runs sync handlers on a blocking pool so they cannot stall the async executor. Choose async when the handler awaits I/O, and keep ordinary synchronous work in ordinary functions.</p>
+<div class="codeWrap"><pre><code>use rocket::{get, State};
+
+#[get("/users")]
+async fn users(db: &amp;State&lt;Db&gt;) -&gt; Json&lt;Vec&lt;User&gt;&gt; {
+    let rows = db.fetch_all().await;
+    Json(rows)
+}</code></pre></div>
+<h3 id="ch1-2" data-toc>1.2 Routes, mounts and dynamic segments</h3>
+<p class="topic-desc">A route macro declares path and method; mount attaches a group under a prefix.</p>
+<h4 id="ch1-2-mount">One mount per API version</h4>
+<p>Mounting routes under <code>/v1</code> keeps versioning explicit. The route macros then contain only the relative path. A single mount can include many routes, and different mounts can carry different guards or fairings if the APIs have different rules.</p>
+<div class="codeWrap"><pre><code>rocket::build()
+    .mount("/v1", routes![list_users, get_user, create_user])
+    .mount("/health", routes![health]);</code></pre></div>
+<h4 id="ch1-2-segments">Typed dynamic segments</h4>
+<p>A segment in angle brackets becomes a typed parameter. Rocket parses it into the declared type and fails the route if parsing fails, so a handler that asks for <code>u64</code> never sees text. Multiple segments and trailing <code>&lt;path..&gt;</code> captures are supported.</p>
+<div class="codeWrap"><pre><code>#[get("/users/&lt;id&gt;")]
+fn get_user(id: u64) -&gt; String {
+    format!("user {id}")
+}
+
+#[get("/files/&lt;path..&gt;")]
+fn files(path: std::path::PathBuf) -&gt; String {
+    format!("requested {}", path.display())
+}</code></pre></div>
+<h3 id="ch1-3" data-toc>1.3 Managed state and startup</h3>
+<p class="topic-desc">State is created before launch and borrowed by handlers through the State guard.</p>
+<h4 id="ch1-3-manage">Creating and borrowing state</h4>
+<p>Call <code>manage</code> on the Rocket builder with one instance of each shared resource. Handlers borrow it with <code>&amp;State&lt;T&gt;</code>; the borrow lives only for the request. State must be <code>Send + Sync</code>, which is a useful forcing function for safe sharing.</p>
+<div class="codeWrap"><pre><code>#[derive(Debug)]
+struct Config { workers: usize }
+
+#[get("/config")]
+fn config(config: &amp;State&lt;Config&gt;) -&gt; String {
+    format!("workers={}", config.workers)
+}
+
+#[launch]
+fn rocket() -&gt; _ {
+    rocket::build()
+        .manage(Config { workers: 4 })
+        .mount("/", routes![config])
+}</code></pre></div>
+<h4 id="ch1-3-ignite">Work at ignition</h4>
+<p>An ignite fairing runs once after configuration is resolved and before the server accepts traffic. Use it to build pools or validate configuration. Doing this work in a fairing keeps the launch function small and makes startup failures visible as fairing errors.</p>
+<div class="codeWrap"><pre><code>use rocket::fairing::{AdHoc, Fairing};
+
+fn db_fairing() -&gt; impl Fairing {
+    AdHoc::on_ignite("database", |rocket| async {
+        let pool = build_pool().await.expect("database");
+        Ok(rocket.manage(pool))
+    })
+}</code></pre></div>
+<h3 id="ch1-4" data-toc>1.4 Project shape and commands</h3>
+<p class="topic-desc">Rocket projects are ordinary Cargo crates with a conventional place for configuration.</p>
+<h4 id="ch1-4-layout">A maintainable layout</h4>
+<p>Keep route modules small, define state and errors in their own modules, and keep the launch function as a wiring map. Integration tests should call the same rocket builder used by the binary so guards and fairings are present in tests.</p>
+<div class="codeWrap"><pre><code>src/
+  main.rs      # #[launch] fn rocket()
+  db.rs        # pool construction
+  errors.rs    # catchers
+  routes/
+    mod.rs
+    users.rs
+Rocket.toml
+tests/</code></pre></div>
+<h4 id="ch1-4-commands">Everyday commands</h4>
+<p>Rocket needs a recent stable Rust toolchain. Format, lint and test before running the local server. The launch macro starts the server with the configuration for the active profile.</p>
+<div class="codeWrap"><pre><code>$ cargo fmt --all
+$ cargo clippy --all-targets -- -D warnings
+$ cargo test
+$ cargo run                    # debug profile
+$ ROCKET_PROFILE=release cargo run --release</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch2" data-toc>2 · Typed routes and request guards</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 2 · Typed routes and request guards</button><div class="ch-toc-list"><a href="#ch2-1">2.1 Route macros and ranking</a><a href="#ch2-2">2.2 Request guards</a><a href="#ch2-3">2.3 Cookies and sessions</a><a href="#ch2-4">2.4 Catchers and error responses</a></div></div>
+<p class="topic-desc">Rocket routes are guarded by their parameters. This chapter covers method macros, guards and collision rules.</p>
+<h3 id="ch2-1" data-toc>2.1 Route macros and ranking</h3>
+<p class="topic-desc">The macro names the method; the signature names everything else.</p>
+<h4 id="ch2-1-methods">One handler per method</h4>
+<p>Rocket uses a distinct macro for each HTTP method: <code>get</code>, <code>post</code>, <code>put</code>, <code>patch</code>, <code>delete</code>. The handler can return many response types directly. Route ranking prefers static paths over dynamic ones, so a literal route need not fear a wildcard.</p>
+<div class="codeWrap"><pre><code>#[get("/items")]
+fn list() -&gt; Json&lt;Vec&lt;Item&gt;&gt; { /* ... */ }
+
+#[post("/items", data = "&lt;item&gt;")]
+fn create(item: Json&lt;Item&gt;) -&gt; Created&lt;Json&lt;Item&gt;&gt; {
+    Created(item)
+}
+
+#[delete("/items/&lt;id&gt;")]
+fn delete(id: u64) -&gt; Status { Status::NoContent }</code></pre></div>
+<h4 id="ch2-1-rank">When ranking is not enough</h4>
+<p>Ranking resolves static and dynamic collisions, but two identical routes are an error caught at launch. If two routes intentionally overlap on different guards, give each a distinct rank so the order is explicit. A launch-time failure is preferable to a silent ambiguity.</p>
+<div class="codeWrap"><pre><code>#[get("/data", rank = 1)]
+fn json_data(_: &amp;CookieJar) -&gt; Value { json!({}) }
+
+#[get("/data", rank = 2)]
+fn html_data() -&gt; String { "html".into() }</code></pre></div>
+<h3 id="ch2-2" data-toc>2.2 Request guards</h3>
+<p class="topic-desc">Any handler argument that implements FromRequest can guard a route.</p>
+<h4 id="ch2-2-guard">Authentication as a type</h4>
+<p>A request guard turns a header or cookie into a typed principal, or forwards the request when validation fails. Because the guard is a handler parameter, a protected route cannot be written without naming it. That is a stronger guarantee than a middleware check that can be forgotten.</p>
+<div class="codeWrap"><pre><code>#[get("/me")]
+fn me(user: User) -&gt; Json&lt;User&gt; {
+    Json(user)
+}
+
+// impl<'r> FromRequest<'r> for User { ... }
+// validates the bearer token and returns Outcome::Success or Forward</code></pre></div>
+<h4 id="ch2-2-forward">Forwarding and failure</h4>
+<p>A guard returns <code>Outcome::Success</code>, <code>Outcome::Forward</code> or <code>Outcome::Failure</code>. Forward lets another route try; Failure produces an error status immediately. Choose deliberately: a bad token should fail with 401, while an optional header should forward.</p>
+<div class="codeWrap"><pre><code>match request.headers().get_one("authorization") {
+    Some(token) =&gt; Outcome::Success(User::from_token(token)?),
+    None =&gt; Outcome::Forward(Status::Unauthorized),
+}</code></pre></div>
+<h3 id="ch2-3" data-toc>2.3 Cookies and sessions</h3>
+<p class="topic-desc">CookieJar provides access to request cookies and a place to queue responses.</p>
+<h4 id="ch2-3-cookies">Reading and writing cookies</h4>
+<p>A <code>&amp;CookieJar</code> guard reads incoming cookies; a <code>CookieJar</code> owned guard can also set them. Keep the session value opaque and short. A cookie that carries a database identifier without a signature lets a client forge identity.</p>
+<div class="codeWrap"><pre><code>#[get("/theme")]
+fn theme(jar: &amp;CookieJar) -&gt; String {
+    jar.get("theme").map(|c| c.value().to_string())
+       .unwrap_or_else(|| "dark".into())
+}</code></pre></div>
+<h4 id="ch2-3-private">Private cookies</h4>
+<p>Rocket can sign and encrypt cookies when a secret key is configured. Use private cookies for session data and set <code>Secure</code> and <code>SameSite</code> attributes. Keep the key out of source control and rotate it with an explicit plan.</p>
+<div class="codeWrap"><pre><code>use rocket::http::{Cookie, CookieJar, SameSite};
+
+#[post("/theme")]
+fn set_theme(jar: &amp;CookieJar) {
+    let mut cookie = Cookie::new("theme", "light");
+    cookie.set_same_site(SameSite::Lax);
+    cookie.set_secure(true);
+    jar.add_private(cookie);
+}</code></pre></div>
+<h3 id="ch2-4" data-toc>2.4 Catchers and error responses</h3>
+<p class="topic-desc">Catchers give errors a consistent body for browser and API clients.</p>
+<h4 id="ch2-4-catch">Status-specific handlers</h4>
+<p>A catcher is a function annotated with a status code. Register it with <code>register</code> so a 404 or 500 returns your JSON shape instead of Rocket default HTML. Catchers receive the request, which lets them log context without changing route signatures.</p>
+<div class="codeWrap"><pre><code>#[catch(404)]
+fn not_found(req: &amp;Request) -&gt; Value {
+    json!({ "error": "not found", "path": req.uri().path() })
+}
+
+rocket::build().register("/", catchers![not_found]);</code></pre></div>
+<h4 id="ch2-4-debug">Debug versus release output</h4>
+<p>Debug builds show detailed error pages to make development fast. Release builds hide details by default. Keep that distinction; a stack trace in a production response is information leakage, not helpful diagnostics.</p>
+<div class="codeWrap"><pre><code>// Rocket.toml
+[default]
+address = "0.0.0.0"
+port = 8000
+
+[release]
+log_level = "normal"
+secret_key = "generated-secret"</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch3" data-toc>3 · Data, state and fairings</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 3 · Data, state and fairings</button><div class="ch-toc-list"><a href="#ch3-1">3.1 Forms, JSON and raw bodies</a><a href="#ch3-2">3.2 Limits and streaming</a><a href="#ch3-3">3.3 Fairings</a><a href="#ch3-4">3.4 Configuration and state boundaries</a></div></div>
+<p class="topic-desc">Rocket handles bodies with typed data guards and cross-cutting work with fairings.</p>
+<h3 id="ch3-1" data-toc>3.1 Forms, JSON and raw bodies</h3>
+<p class="topic-desc">The data parameter of a route declares how the request body is interpreted.</p>
+<h4 id="ch3-1-form">Form data</h4>
+<p>Derive <code>FromForm</code> on a struct and accept it as the route data. Rocket applies field renaming and defaults from serde-style attributes. A form that fails validation does not call the handler; the client receives an error response.</p>
+<div class="codeWrap"><pre><code>#[derive(FromForm)]
+struct Login { email: String, remember: bool }
+
+#[post("/login", data = "&lt;form&gt;")]
+fn login(form: Form&lt;Login&gt;) -&gt; String {
+    format!("login for {}", form.email)
+}</code></pre></div>
+<h4 id="ch3-1-json">JSON data</h4>
+<p>JSON payloads use <code>Json&lt;T&gt;</code> and serde. The content type must match, and deserialization failures are reported before the handler runs. Put the payload argument last in the signature because it consumes the request body.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct CreateUser { name: String }
+
+#[post("/users", data = "&lt;body&gt;")]
+fn create(body: Json&lt;CreateUser&gt;) -&gt; Created&lt;Json&lt;User&gt;&gt; {
+    Created(Json(User::new(body.name.clone())))
+}</code></pre></div>
+<h3 id="ch3-2" data-toc>3.2 Limits and streaming</h3>
+<p class="topic-desc">Payload limits protect memory; byte streams support large uploads.</p>
+<h4 id="ch3-2-limits">Configuring data limits</h4>
+<p>Rocket rejects bodies larger than the configured limit for each data type. Set small limits globally and raise only the one route that needs a large upload. A limit is not a storage strategy; stream large files to disk or object storage instead of buffering them.</p>
+<div class="codeWrap"><pre><code>use rocket::data::{Limits, ToByteUnit};
+
+let limits = Limits::default()
+    .limit("json", 256.kibibytes())
+    .limit("data", 10.mebibytes());
+
+rocket::build().limits(limits);</code></pre></div>
+<h4 id="ch3-2-stream">Taking bytes directly</h4>
+<p>A route can accept a <code>Data</code> guard and call <code>open</code> to stream the body. The returned stream can be forwarded to a file or an upload client. Always cap the number of bytes read, even when the route has a configured limit.</p>
+<div class="codeWrap"><pre><code>#[post("/upload", data = "&lt;stream&gt;")]
+async fn upload(mut stream: Data) -&gt; io::Result&lt;String&gt; {
+    let mut file = tokio::fs::File::create("upload.bin").await?;
+    let bytes = stream.open(10.mebibytes()).await?
+        .copy_to(&amp;mut file).await?;
+    Ok(format!("stored {bytes} bytes"))
+}</code></pre></div>
+<h3 id="ch3-3" data-toc>3.3 Fairings</h3>
+<p class="topic-desc">Fairings hook lifecycle events without changing route signatures.</p>
+<h4 id="ch3-3-lifecycle">Ignite, request and response</h4>
+<p>An ignite fairing runs once at startup. Request and response fairings run around every request, making them the right place for metrics and request identifiers. A fairing should be small and named so launch output explains what it does.</p>
+<div class="codeWrap"><pre><code>use rocket::fairing::AdHoc;
+
+fn request_id() -&gt; AdHoc {
+    AdHoc::on_request("Request ID", |req, _| Box::pin(async move {
+        req.set_header("x-request-id", uuid::Uuid::new_v4().to_string());
+    }))
+}</code></pre></div>
+<h4 id="ch3-3-attach">Attaching in order</h4>
+<p>Fairings are attached to the Rocket builder and run in attachment order. Put configuration validation at ignition before any fairing that depends on it. If one fairing creates state that another consumes, attach the producer first and document the dependency.</p>
+<div class="codeWrap"><pre><code>rocket::build()
+    .attach(config_fairing())
+    .attach(db_fairing())
+    .attach(request_id())
+    .attach(AdHoc::on_response("Server header", |_, res| Box::pin(async move {
+        res.set_header("x-service", "api");
+    })))</code></pre></div>
+<h3 id="ch3-4" data-toc>3.4 Configuration and state boundaries</h3>
+<p class="topic-desc">Figment profiles keep configuration stable across environments.</p>
+<h4 id="ch3-4-profiles">Profiles and overrides</h4>
+<p>Rocket reads Rocket.toml and overlays environment variables prefixed with ROCKET_. Profiles such as debug and release can set different addresses, log levels and limits. Keep secrets in the environment, not in the file.</p>
+<div class="codeWrap"><pre><code>// Rocket.toml
+[default]
+address = "127.0.0.1"
+port = 8000
+
+[release]
+address = "0.0.0.0"
+port = 8000
+log_level = "critical"</code></pre></div>
+<h4 id="ch3-4-boundary">What belongs in state</h4>
+<p>Managed state is for long-lived, cloneable or internally synchronized resources: pools, clients and config. Request-specific values belong in guards or extensions. A state struct that grows a field per request is a sign that the boundary has moved.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct AppState {
+    db: PgPool,
+    http: reqwest::Client,
+    config: Config,
+}
+
+rocket::build().manage(AppState::from_env().expect("config"));</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch4" data-toc>4 · Testing and debugging</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 4 · Testing and debugging</button><div class="ch-toc-list"><a href="#ch4-1">4.1 Asynchronous local clients</a><a href="#ch4-2">4.2 Testing guards and errors</a><a href="#ch4-3">4.3 Debugging route collisions</a><a href="#ch4-4">4.4 Configuration in tests</a></div></div>
+<p class="topic-desc">Local clients test the whole Rocket instance without binding a network port.</p>
+<h3 id="ch4-1" data-toc>4.1 Asynchronous local clients</h3>
+<p class="topic-desc">A Client drives routes, guards and fairings in memory.</p>
+<h4 id="ch4-1-client">Tracked clients</h4>
+<p>Use <code>Client::tracked</code> when cookies must persist across requests. Pass the same builder used by the launch function so tests exercise real mounts, guards and fairings. Requests are dispatched asynchronously and responses can be read as strings or JSON.</p>
+<div class="codeWrap"><pre><code>use rocket::local::asynchronous::Client;
+
+#[rocket::async_test]
+async fn index_ok() {
+    let client = Client::tracked(super::rocket()).await.unwrap();
+    let response = client.get("/").dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    assert_eq!(response.into_string().await.unwrap(), "hello from rocket");
+}</code></pre></div>
+<h4 id="ch4-1-json-test">Testing JSON endpoints</h4>
+<p>Build a request with a JSON body and decode the response with <code>into_json</code>. Assert on individual fields rather than whole strings. A JSON test is also a contract test: if a field is renamed, the test should fail.</p>
+<div class="codeWrap"><pre><code>let response = client
+    .post("/users")
+    .header(ContentType::JSON)
+    .body(json!({ "name": "alpha" }).to_string())
+    .dispatch().await;
+let user: User = response.into_json().await.unwrap();
+assert_eq!(user.name, "alpha");</code></pre></div>
+<h3 id="ch4-2" data-toc>4.2 Testing guards and errors</h3>
+<p class="topic-desc">A guard is only useful if its failure path is tested.</p>
+<h4 id="ch4-2-guards">Missing and invalid credentials</h4>
+<p>Send a request with no authorization header and another with an invalid token. The first should be forwarded to a public route or rejected with 401; the second must never reach the handler. Assert the status, not only the body.</p>
+<div class="codeWrap"><pre><code>let anon = client.get("/me").dispatch().await;
+assert_eq!(anon.status(), Status::Unauthorized);
+
+let bad = client.get("/me").header(Authorization::Bearer("bad")).dispatch().await;
+assert_eq!(bad.status(), Status::Unauthorized);</code></pre></div>
+<h4 id="ch4-2-catchers">Catcher assertions</h4>
+<p>Request a path that does not exist and decode the catcher response. Because catchers are registered on the builder, this test also proves the launch wiring includes them. A 500 catcher can be tested by a route that deliberately returns an error in test builds.</p>
+<div class="codeWrap"><pre><code>let response = client.get("/missing").dispatch().await;
+assert_eq!(response.status(), Status::NotFound);
+let body: Value = response.into_json().await.unwrap();
+assert_eq!(body["error"], "not found");</code></pre></div>
+<h3 id="ch4-3" data-toc>4.3 Debugging route collisions</h3>
+<p class="topic-desc">Launch-time diagnostics are the fastest way to find ambiguous routes.</p>
+<h4 id="ch4-3-collisions">Reading the launch table</h4>
+<p>Rocket prints every route with its rank at startup. When a handler is never called, read that table before adding logs: the request may be matching a different route. Static paths rank above dynamic ones, but two identical declarations are a launch error.</p>
+<div class="codeWrap"><pre><code>// launch output
+// GET /v1/users/&lt;id&gt;  (rank: -1)
+// GET /v1/users/me    (rank: -2)
+// POST /v1/users      (rank: -1)</code></pre></div>
+<h4 id="ch4-3-logging">Structured request logs</h4>
+<p>A response fairing can emit one structured line per request with method, path, status and duration. Keep it in a fairing rather than in every handler. Include the request identifier injected earlier so a client report can be correlated with server logs.</p>
+<div class="codeWrap"><pre><code>AdHoc::on_response("Access log", |req, res| Box::pin(async move {
+    println!("{} {} {} {}",
+        req.method(), req.uri(), res.status(),
+        req.header("x-request-id").unwrap_or("")));
+}))</code></pre></div>
+<h3 id="ch4-4" data-toc>4.4 Configuration in tests</h3>
+<p class="topic-desc">Tests should use the same configuration logic as production, with explicit overrides.</p>
+<h4 id="ch4-4-testconfig">A test profile</h4>
+<p>Add a test profile with a predictable port and secret key. Do not disable fairings in tests unless the test is specifically about a route without them. A test that skips guards passes locally and fails in production.</p>
+<div class="codeWrap"><pre><code>// Rocket.toml
+[test]
+address = "127.0.0.1"
+port = 8001
+secret_key = "test-only-key"
+log_level = "off"</code></pre></div>
+<h4 id="ch4-4-secrets">Secrets stay external</h4>
+<p>A committed test secret is fine only because it protects no real data. Production keys must come from the environment or a secret manager. Keep the same variable names in both places so deployment is a configuration change, not a code change.</p>
+<div class="codeWrap"><pre><code>$ export ROCKET_SECRET_KEY="$(openssl rand -base64 32)"
+$ export ROCKET_DATABASE_URL="postgres://host/app"
+$ cargo run --release</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch5" data-toc>5 · Production deployment</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 5 · Production deployment</button><div class="ch-toc-list"><a href="#ch5-1">5.1 Building for release</a><a href="#ch5-2">5.2 Reverse proxy and TLS</a><a href="#ch5-3">5.3 Health, shutdown and operations</a></div></div>
+<p class="topic-desc">A release build, a reverse proxy and sensible health checks complete the service.</p>
+<h3 id="ch5-1" data-toc>5.1 Building for release</h3>
+<p class="topic-desc">Compile once, copy the binary, and configure with the environment.</p>
+<h4 id="ch5-1-release">Reproducible artefact</h4>
+<p>Build with <code>cargo build --release</code> in a builder stage and copy only the binary into a slim runtime image. Rocket reads configuration at startup, so the same binary can serve debug, staging and release profiles without recompilation.</p>
+<div class="codeWrap"><pre><code>FROM rust:1.85 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+COPY --from=build /src/target/release/app /usr/local/bin/app
+EXPOSE 8000
+CMD ["app"]</code></pre></div>
+<h4 id="ch5-1-env">Runtime configuration</h4>
+<p>Set the release profile with <code>ROCKET_PROFILE=release</code>, then provide the address, port and secret key through environment variables. Fail startup on missing configuration rather than falling back to a development default.</p>
+<div class="codeWrap"><pre><code>$ export ROCKET_PROFILE=release
+$ export ROCKET_ADDRESS=0.0.0.0
+$ export ROCKET_PORT=8000
+$ export ROCKET_SECRET_KEY="$SECRET"
+$ ./target/release/app</code></pre></div>
+<h3 id="ch5-2" data-toc>5.2 Reverse proxy and TLS</h3>
+<p class="topic-desc">Terminate TLS at a proxy and keep the app on a private port.</p>
+<h4 id="ch5-2-proxy">nginx in front of Rocket</h4>
+<p>A proxy handles TLS, compression and idle connections, leaving Rocket to serve HTTP on localhost. Pass the original host and forwarded protocol so generated URLs are correct. Keep timeouts at the proxy shorter than the application timeout.</p>
+<div class="codeWrap"><pre><code>server {
+    listen 443 ssl;
+    server_name app.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}</code></pre></div>
+<h4 id="ch5-2-trust">Trusting forwarded headers</h4>
+<p>If routes build absolute URLs or enforce HTTPS, enable Rocket to trust the proxy headers. Only do this when the application port is not publicly reachable; otherwise a client can forge the forwarded protocol.</p>
+<div class="codeWrap"><pre><code>rocket::build()
+    .mount("/", routes![index])
+    .configure(rocket::Config {
+        trust_proxy: true,
+        ..rocket::Config::default()
+    })</code></pre></div>
+<h3 id="ch5-3" data-toc>5.3 Health, shutdown and operations</h3>
+<p class="topic-desc">Readiness and graceful shutdown make rolling deploys safe.</p>
+<h4 id="ch5-3-health">A meaningful health route</h4>
+<p>A health route should check the dependencies the service needs to do useful work. Return 503 while a database pool is unavailable. Keep it cheap enough for frequent polling and do not require authentication.</p>
+<div class="codeWrap"><pre><code>#[get("/health")]
+async fn health(db: &amp;State&lt;Db&gt;) -&gt; Status {
+    if db.ping().await.is_ok() { Status::Ok }
+    else { Status::ServiceUnavailable }
+}</code></pre></div>
+<h4 id="ch5-3-shutdown">Draining requests</h4>
+<p>On SIGTERM, stop accepting new connections and allow in-flight requests to finish before exiting. Coordinated with a readiness probe, this makes a rolling deploy invisible to clients. Measure drain time and set the orchestrator termination grace period above it.</p>
+<div class="codeWrap"><pre><code>let rocket = super::rocket().ignite().await.expect("ignite");
+let shutdown = rocket.shutdown();
+tokio::spawn(async move {
+    tokio::signal::unix::signal(SignalKind::terminate())
+        .unwrap().recv().await;
+    shutdown.notify();
+});
+rocket.launch().await.expect("launch");</code></pre></div>
+<div class="tip"><strong>Delay removing the old instance.</strong> Keep the old instance serving until the new one passes readiness. Graceful shutdown protects in-flight requests; readiness protects requests that have not started yet.</div>
+</section>
+</main>
+
+<button id="toTop" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+  <span class="to-top-txt">Back to top</span>
+</button>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>Rocket.</strong> One-page interactive textbook. Progress is saved in your browser (theme, last chapter). Open in any modern browser. No internet needed.</p>
+  </div>
+</footer>
+
+<script src="assets/shell.js" defer></script>
+</body>
+</html>

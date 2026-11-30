@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-mode="default">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Axum - Rust Web Framework Guide</title>
+<meta name="description" content="Learn axum for Rust web services: routing, extractors, Tower middleware, shared state, error handling, graceful shutdown, testing and production deployment.">
+<link rel="canonical" href="https://amin360it.github.io/quick-guides/axum.html">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<meta name="author" content="Amin360iT">
+<meta name="theme-color" content="#03122f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f8fd" media="(prefers-color-scheme: light)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2303122f'/%3E%3Cpath d='M16 6 L26 26 H21.6 L19.4 21.4 H12.6 L10.4 26 H6 Z M14.2 17.6 H17.8 L16 13.8 Z' fill='%2300d1ff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Amin360iT Quick Guides">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Axum - Rust Web Framework Guide">
+<meta property="og:description" content="Learn axum for Rust web services: routing, extractors, Tower middleware, shared state, error handling, graceful shutdown, testing and production deployment.">
+<meta property="og:url" content="https://amin360it.github.io/quick-guides/axum.html">
+<meta property="og:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="844">
+<meta property="og:image:alt" content="Amin360iT Quick Guides - Software, Web &amp; Digital Solutions">
+<meta property="article:published_time" content="2026-01-01">
+<meta property="article:modified_time" content="2026-11-29">
+<meta property="article:section" content="Frameworks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@amin360it">
+<meta name="twitter:title" content="Axum - Rust Web Framework Guide">
+<meta name="twitter:description" content="Learn axum for Rust web services: routing, extractors, Tower middleware, shared state, error handling, graceful shutdown, testing and production deployment.">
+<meta name="twitter:image" content="https://amin360it.github.io/quick-guides/assets/brand/hero.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://amin360it.github.io/quick-guides/axum.html#article","headline":"Axum - Rust Web Framework Guide","name":"Axum - Rust Web Framework Guide","description":"Learn axum for Rust web services: routing, extractors, Tower middleware, shared state, error handling, graceful shutdown, testing and production deployment.","inLanguage":"en","url":"https://amin360it.github.io/quick-guides/axum.html","mainEntityOfPage":{"@type":"WebPage","@id":"https://amin360it.github.io/quick-guides/axum.html"},"image":"https://amin360it.github.io/quick-guides/assets/brand/hero.jpg","author":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides"},"publisher":{"@type":"Organization","name":"Amin360iT","url":"https://amin360it.github.io/quick-guides","logo":{"@type":"ImageObject","url":"https://amin360it.github.io/quick-guides/assets/brand/logo.png"}},"datePublished":"2026-01-01","dateModified":"2026-11-29","articleSection":"Frameworks","keywords":["Axum","Frameworks"],"wordCount":3505,"proficiencyLevel":"Beginner","isAccessibleForFree":true,"hasPart":[{"@type":"WebPageElement","name":"1 · Orientation and a first server","url":"https://amin360it.github.io/quick-guides/axum.html#ch1"},{"@type":"WebPageElement","name":"2 · Routing","url":"https://amin360it.github.io/quick-guides/axum.html#ch2"},{"@type":"WebPageElement","name":"3 · Extractors","url":"https://amin360it.github.io/quick-guides/axum.html#ch3"},{"@type":"WebPageElement","name":"4 · Middleware with Tower","url":"https://amin360it.github.io/quick-guides/axum.html#ch4"},{"@type":"WebPageElement","name":"5 · Errors, testing and deployment","url":"https://amin360it.github.io/quick-guides/axum.html#ch5"}]},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://amin360it.github.io/quick-guides/index.html"},{"@type":"ListItem","position":2,"name":"Frameworks","item":"https://amin360it.github.io/quick-guides/index.html#cat-frameworks"},{"@type":"ListItem","position":3,"name":"Axum - Rust Web Framework Guide","item":"https://amin360it.github.io/quick-guides/axum.html"}]}]}</script>
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/shell.css">
+<script>
+/* Resolve the theme and colour mode before first paint, so neither flashes. */
+
+(function(){try{var r=document.documentElement,s=localStorage.getItem('amin360it-theme'),d=(s==='dark'||s==='light')?s:'dark',m=localStorage.getItem('amin360it-mode');r.setAttribute('data-theme',d);r.setAttribute('data-mode',m||'default');}catch(e){}})();
+</script></head>
+
+<body>
+  <a class="am-skip" href="#content">Skip to content</a>
+
+<header class="top">
+  <button id="burger" class="btn" title="Menu" aria-label="Open table of contents">
+    <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="logo" href="index.html" title="Amin360iT Quick Guides - the whole library"><img class="logo-img" src="assets/brand/logo.png" alt="" width="179" height="160"><span class="logo-brand"><span class="logo-b1">Amin</span><span class="logo-b2">360iT</span></span><svg class="logo-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg><span class="vh">, </span><span class="logo-page">Axum</span></a>
+  <div class="spacer"></div>
+  <nav id="topnav" class="topnav" aria-label="Guide navigation"></nav>
+  <button id="themeBtn" class="btn" title="Toggle dark / light mode" aria-label="Toggle dark or light theme" aria-pressed="false">
+    <svg id="icSun" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+    </svg>
+    <svg id="icMoon" class="theme-ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="display:none">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>
+    <span id="themeLabel">Dark mode</span>
+  </button>
+  <div class="mode-wrap">
+    <button id="modeBtn" class="btn" title="Colour mode" aria-label="Colour mode" aria-haspopup="true" aria-expanded="false">
+      <svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg>
+      <span id="modeSwatch" class="mode-swatch" aria-hidden="true"></span>
+      <span id="modeLabel">Amin360iT</span>
+    </button>
+    <div id="modePop" class="mode-pop" role="menu" aria-label="Colour mode" hidden></div>
+  </div>
+  <div id="progressBar"></div>
+</header>
+
+<aside id="sidebar"><div id="searchWrap">
+  <input id="search" type="text" placeholder="Search topics / chapters...">
+  </div>
+  <div id="tocCount"></div>
+  <nav id="toc" aria-label="Table of contents"><ul>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch1" data-target="ch1">1 · Orientation and a first server</a><ul>
+<li><a href="#ch1-1" data-target="ch1-1">1.1 What axum actually is</a></li>
+<li><a href="#ch1-2" data-target="ch1-2">1.2 How a request moves through axum</a></li>
+<li><a href="#ch1-3" data-target="ch1-3">1.3 Project shape and everyday commands</a></li>
+<li><a href="#ch1-4" data-target="ch1-4">1.4 Where axum fits, and where it does not</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch2" data-target="ch2">2 · Routing</a><ul>
+<li><a href="#ch2-1" data-target="ch2-1">2.1 Paths and methods</a></li>
+<li><a href="#ch2-2" data-target="ch2-2">2.2 Wildcards and fallbacks</a></li>
+<li><a href="#ch2-3" data-target="ch2-3">2.3 Composing routers</a></li>
+<li><a href="#ch2-4" data-target="ch2-4">2.4 State in the router</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch3" data-target="ch3">3 · Extractors</a><ul>
+<li><a href="#ch3-1" data-target="ch3-1">3.1 The extractor contract</a></li>
+<li><a href="#ch3-2" data-target="ch3-2">3.2 Query, form and JSON bodies</a></li>
+<li><a href="#ch3-3" data-target="ch3-3">3.3 State, headers and connections</a></li>
+<li><a href="#ch3-4" data-target="ch3-4">3.4 Responses and streaming</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch4" data-target="ch4">4 · Middleware with Tower</a><ul>
+<li><a href="#ch4-1" data-target="ch4-1">4.1 Layers and the Service trait</a></li>
+<li><a href="#ch4-2" data-target="ch4-2">4.2 Function middleware</a></li>
+<li><a href="#ch4-3" data-target="ch4-3">4.3 CORS, compression and static files</a></li>
+<li><a href="#ch4-4" data-target="ch4-4">4.4 Timeouts, limits and backpressure</a></li>
+</ul></li>
+<li class="chapter open"><span class="arrow">▸</span><a href="#ch5" data-target="ch5">5 · Errors, testing and deployment</a><ul>
+<li><a href="#ch5-1" data-target="ch5-1">5.1 An application error type</a></li>
+<li><a href="#ch5-2" data-target="ch5-2">5.2 Testing handlers and routers</a></li>
+<li><a href="#ch5-3" data-target="ch5-3">5.3 Shutdown and deployment</a></li>
+</ul></li>
+</ul></nav>
+</aside>
+
+<main id="content">
+<h1 class="am-band">
+      <span class="am-band-t">Axum</span>
+      <span class="am-band-s">5 chapters &middot; 24 topics &middot; 38 code samples &middot; works offline</span>
+    </h1>
+<section class="chapter">
+<h2 id="ch1" data-toc>1 · Orientation and a first server</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 1 · Orientation and a first server</button><div class="ch-toc-list"><a href="#ch1-1">1.1 What axum actually is</a><a href="#ch1-2">1.2 How a request moves through axum</a><a href="#ch1-3">1.3 Project shape and everyday commands</a><a href="#ch1-4">1.4 Where axum fits, and where it does not</a></div></div>
+<p class="topic-desc">Axum is an async web framework built on Tokio, hyper and Tower. It keeps the request pipeline small and pushes cross-cutting work into the Tower ecosystem. This chapter sets up a project and gets a real server answering requests.</p>
+<h3 id="ch1-1" data-toc>1.1 What axum actually is</h3>
+<p class="topic-desc">A thin layer over hyper and Tower: it matches requests to handlers, extracts typed arguments, and turns return values into responses.</p>
+<h4 id="ch1-1-layers">The stack below your handler</h4>
+<p>An axum application is a <code>Router</code> handed to <code>axum::serve</code>. The router dispatches on method and path, hyper speaks HTTP/1 and HTTP/2 on the wire, Tokio supplies the async runtime, and Tower supplies the <code>Service</code> abstraction that makes middleware composable. Because the layers are separate crates, you can replace or tune each one without forking the framework.</p>
+<div class="codeWrap"><pre><code># Cargo.toml — the four crates a minimal service needs
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["trace"] }
+serde = { version = "1", features = ["derive"] }</code></pre></div>
+<h4 id="ch1-1-first">A server that answers</h4>
+<p>The smallest useful service is a router with one route and one handler. <code>axum::serve</code> takes a bound listener and the router; the handler is an ordinary async function whose return type implements <code>IntoResponse</code>. Nothing is hidden in a macro or a generated application object.</p>
+<div class="codeWrap"><pre><code>use axum::{routing::get, Router};
+
+async fn hello() -> &amp;'static str {
+    "hello from axum"
+}
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new().route("/", get(hello));
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}</code></pre></div>
+<div class="tip"><strong>The type is the contract.</strong> A handler returning <code>&amp;str</code>, <code>String</code>, <code>(StatusCode, T)</code> or <code>Result&lt;T, E&gt;</code> works because each implements <code>IntoResponse</code>. Add your own implementation when an application-specific type should become a response.</div>
+<h3 id="ch1-2" data-toc>1.2 How a request moves through axum</h3>
+<p class="topic-desc">Routing, extraction, handler execution and response conversion are separate steps. Knowing where a failure occurs tells you which layer to fix.</p>
+<h4 id="ch1-2-pipeline">Four steps, each replaceable</h4>
+<p>The router first matches method and path. It then runs each extractor in the handler signature, in order, stopping at the first rejection. The handler runs only if every extractor succeeded. Finally the return value is converted into an HTTP response by <code>IntoResponse</code>. A 404 comes from routing, a 400 from an extractor, and a 500 from an error the handler chose to return.</p>
+<div class="codeWrap"><pre><code>use axum::{http::StatusCode, routing::{get, post}, Router};
+
+async fn ok() -> StatusCode { StatusCode::OK }
+async fn created() -> (StatusCode, &amp;'static str) {
+    (StatusCode::CREATED, "accepted")
+}
+
+let app = Router::new()
+    .route("/health", get(ok))
+    .route("/jobs", post(created));</code></pre></div>
+<h4 id="ch1-2-rejections">Rejections are responses too</h4>
+<p>An extractor failure is a rejection, which axum converts into a response before your handler is called. That is why a malformed JSON body produces a 400 without any code in the handler. You can catch rejections with a fallback or by using <code>Result&lt;T, Rejection&gt;</code> as the extracted type.</p>
+<div class="codeWrap"><pre><code>use axum::{extract::rejection::JsonRejection, Json};
+use serde_json::Value;
+
+async fn tolerant(body: Result&lt;Json&lt;Value&gt;, JsonRejection&gt;) -> String {
+    match body {
+        Ok(Json(value)) => format!("got {}", value),
+        Err(err) => format!("bad body: {err}"),
+    }
+}</code></pre></div>
+<h3 id="ch1-3" data-toc>1.3 Project shape and everyday commands</h3>
+<p class="topic-desc">A conventional Cargo layout and a short list of commands cover the whole development loop.</p>
+<h4 id="ch1-3-layout">Files that matter</h4>
+<p>Keep handlers, state and error types in small modules under <code>src/</code>, and put integration tests under <code>tests/</code>. Configuration belongs in environment variables read once at startup, not in globals scattered through handlers. A router constructor that accepts state makes both the binary and the tests use the same wiring.</p>
+<div class="codeWrap"><pre><code>src/
+  main.rs        # runtime, listener, graceful shutdown
+  app.rs         # fn router(state: AppState) -> Router
+  error.rs       # AppError + IntoResponse
+  handlers/
+    mod.rs
+    users.rs
+tests/
+  users.rs</code></pre></div>
+<h4 id="ch1-3-commands">The development loop</h4>
+<p>Format and lint before compiling, run tests with all features, and build a release binary only when measuring performance. <code>cargo watch</code> is a convenience, not a requirement; the compiler is fast enough on a small service that a plain rebuild is usually simpler.</p>
+<div class="codeWrap"><pre><code>$ cargo fmt --all
+$ cargo clippy --all-targets -- -D warnings
+$ cargo test --all-features
+$ cargo run                  # development
+$ cargo build --release      # production binary</code></pre></div>
+<h3 id="ch1-4" data-toc>1.4 Where axum fits, and where it does not</h3>
+<p class="topic-desc">Axum gives you routing and extraction; it does not give you an ORM, a migration tool or an application framework.</p>
+<h4 id="ch1-4-choose">Good fits</h4>
+<p>Choose axum when the service is async from the ground up, when you want type-driven request handling, and when you expect to add cross-cutting behaviour as Tower layers. It is especially strong for JSON APIs and services that already use Tokio for database and queue clients.</p>
+<div class="codeWrap"><pre><code>// A typed handler is self-documenting: the signature names
+// every input the request must supply.
+async fn create_user(
+    State(db): State&lt;PgPool&gt;,
+    Json(input): Json&lt;CreateUser&gt;,
+) -> Result&lt;Json&lt;User&gt;, AppError&gt; {
+    let user = db.insert(input).await?;
+    Ok(Json(user))
+}</code></pre></div>
+<h4 id="ch1-4-own">What remains your job</h4>
+<p>There is no project generator, no built-in dependency injection container and no opinion about persistence. You choose the database pool, the configuration loader and the logging format. That is a feature for teams who already have those decisions made, and a cost for teams looking for a single batteries-included answer.</p>
+<div class="codeWrap"><pre><code>// Explicit construction beats hidden global state.
+let state = AppState {
+    db: PgPoolOptions::new().connect(&amp;database_url).await?,
+    config: Config::from_env()?,
+};
+let app = router(state);</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch2" data-toc>2 · Routing</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 2 · Routing</button><div class="ch-toc-list"><a href="#ch2-1">2.1 Paths and methods</a><a href="#ch2-2">2.2 Wildcards and fallbacks</a><a href="#ch2-3">2.3 Composing routers</a><a href="#ch2-4">2.4 State in the router</a></div></div>
+<p class="topic-desc">Axum routes are values: you build them, merge them and hand them to the server. This chapter covers method routing, path syntax, nesting, fallbacks and state.</p>
+<h3 id="ch2-1" data-toc>2.1 Paths and methods</h3>
+<p class="topic-desc">A route pairs a path with a method router; the method router decides which handler runs.</p>
+<h4 id="ch2-1-methods">One path, several verbs</h4>
+<p>Method routers let a single path serve several operations without duplicating the path string. <code>get</code>, <code>post</code>, <code>put</code>, <code>patch</code> and <code>delete</code> are the common constructors; <code>any</code> accepts every method and is useful only for proxies and fallbacks.</p>
+<div class="codeWrap"><pre><code>use axum::routing::{delete, get, post, put};
+
+let app = Router::new()
+    .route("/users", get(list_users).post(create_user))
+    .route("/users/{id}", get(get_user).put(update_user).delete(delete_user));</code></pre></div>
+<h4 id="ch2-1-capture">Capturing path segments</h4>
+<p>A segment wrapped in braces is a capture. Its value is available through the <code>Path</code> extractor, which parses it into the type you name. Parsing failures become 400 responses, so an invalid identifier never reaches your handler logic.</p>
+<div class="codeWrap"><pre><code>use axum::{extract::Path, http::StatusCode};
+
+async fn get_user(Path(id): Path&lt;u64&gt;) -> Result&lt;String, StatusCode&gt; {
+    match find_user(id).await {
+        Some(name) => Ok(name),
+        None => Err(StatusCode::NOT_FOUND),
+    }
+}</code></pre></div>
+<h3 id="ch2-2" data-toc>2.2 Wildcards and fallbacks</h3>
+<p class="topic-desc">Not every request matches a declared route. Fallbacks and wildcard captures make the unmatched cases explicit.</p>
+<h4 id="ch2-2-wildcard">A trailing capture</h4>
+<p>A capture named <code>*key</code> absorbs the remainder of the path, including slashes. It is the right tool for proxying a subtree or serving files from a prefix. Keep the captured value as <code>String</code> and validate it before using it as a filesystem path.</p>
+<div class="codeWrap"><pre><code>async fn proxy(Path(rest): Path&lt;String&gt;) -> String {
+    format!("forward /{rest} to the upstream")
+}
+
+let app = Router::new().route("/files/{*rest}", get(proxy));</code></pre></div>
+<div class="warn"><strong>Never join user input straight to a path.</strong> A wildcard capture can contain <code>..</code>. Resolve the requested path against a fixed root and reject anything that escapes it.</div>
+<h4 id="ch2-2-fallback">The default answer</h4>
+<p>A fallback handles requests whose path or method matched nothing. Without one, axum returns its generic 404. Adding a typed fallback gives you a consistent JSON error shape across the whole service.</p>
+<div class="codeWrap"><pre><code>use axum::{http::StatusCode, Json};
+use serde_json::json;
+
+async fn not_found() -> (StatusCode, Json&lt;serde_json::Value&gt;) {
+    (StatusCode::NOT_FOUND, json!({ "error": "not found" }))
+}
+
+let app = Router::new().fallback(not_found);</code></pre></div>
+<h3 id="ch2-3" data-toc>2.3 Composing routers</h3>
+<p class="topic-desc">Large services are built from small routers that are merged, and from services mounted under a prefix.</p>
+<h4 id="ch2-3-merge">Merging sibling routers</h4>
+<p>A router with no fallback can be merged into another router. This is how you keep user routes, admin routes and health checks in separate modules while serving them from one listener. A router that has a fallback cannot be merged, because its fallback would be ambiguous.</p>
+<div class="codeWrap"><pre><code>fn users_routes() -> Router {
+    Router::new().route("/users", get(list_users))
+}
+fn admin_routes() -> Router {
+    Router::new().route("/admin/jobs", get(list_jobs))
+}
+
+let app = Router::new()
+    .merge(users_routes())
+    .merge(admin_routes());</code></pre></div>
+<h4 id="ch2-3-prefix">Mounting a whole service</h4>
+<p>When a subtree is an independent service, mount it under a prefix with a service rather than merging its routes. The mounted service owns everything below the prefix, including its own fallbacks. This is the usual bridge between axum and a framework-specific service such as a static-file server.</p>
+<div class="codeWrap"><pre><code>use tower_http::services::ServeDir;
+
+let app = Router::new()
+    .route("/api/health", get(health))
+    .nest_service("/static", ServeDir::new("assets"));
+// GET /static/css/site.css is served by ServeDir.</code></pre></div>
+<h3 id="ch2-4" data-toc>2.4 State in the router</h3>
+<p class="topic-desc">Application state is added once and extracted by handlers; it is shared by clone, not by global mutation.</p>
+<h4 id="ch2-4-state">Adding and reading state</h4>
+<p>State is attached with <code>with_state</code> and read with the <code>State&lt;T&gt;</code> extractor. The state type is normally a struct of cheaply cloneable handles: connection pools, HTTP clients and configuration. Avoid putting mutable counters in state unless they are wrapped in an atomic or a mutex.</p>
+<div class="codeWrap"><pre><code>#[derive(Clone)]
+struct AppState { db: PgPool, http: reqwest::Client }
+
+async fn health(State(state): State&lt;AppState&gt;) -> StatusCode {
+    if state.db.is_closed() { StatusCode::SERVICE_UNAVAILABLE }
+    else { StatusCode::OK }
+}
+
+let app = Router::new()
+    .route("/health", get(health))
+    .with_state(AppState { db: pool, http: client });</code></pre></div>
+<h4 id="ch2-4-scope">Scoped state</h4>
+<p>Nearly all services need one state type. When a subtree genuinely needs a different type, build that subtree as its own router with its own state and mount it as a service. Trying to make one state struct serve two unrelated subsystems is a common source of needless generic parameters.</p>
+<div class="codeWrap"><pre><code>let inner = Router::new()
+    .route("/report", get(report))
+    .with_state(ReportState { cache: cache.clone() });
+
+let app = Router::new()
+    .route("/", get(index))
+    .with_state(AppState { cache })
+    .nest_service("/reports", inner);</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch3" data-toc>3 · Extractors</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 3 · Extractors</button><div class="ch-toc-list"><a href="#ch3-1">3.1 The extractor contract</a><a href="#ch3-2">3.2 Query, form and JSON bodies</a><a href="#ch3-3">3.3 State, headers and connections</a><a href="#ch3-4">3.4 Responses and streaming</a></div></div>
+<p class="topic-desc">Extractors turn an HTTP request into typed arguments. They run before the handler, in declaration order, and reject malformed input early.</p>
+<h3 id="ch3-1" data-toc>3.1 The extractor contract</h3>
+<p class="topic-desc">An extractor is a type that can be produced from request parts or from the body, with a defined failure type.</p>
+<h4 id="ch3-1-order">Order is part of the signature</h4>
+<p>Only one extractor may consume the request body, and it must be the last argument. Everything before it reads headers, path segments or state without touching the body. Putting a body extractor first makes later body extractors fail, because the stream has already been read.</p>
+<div class="codeWrap"><pre><code>async fn update(
+    Path(id): Path&lt;u64&gt;,
+    HeaderMap(headers): HeaderMap,
+    State(db): State&lt;PgPool&gt;,
+    Json(payload): Json&lt;Update&gt;,   // body extractor goes last
+) -> StatusCode {
+    StatusCode::NO_CONTENT
+}</code></pre></div>
+<h4 id="ch3-1-custom">Writing your own extractor</h4>
+<p>Implement <code>FromRequestParts</code> for an extractor that only needs headers or state, and <code>FromRequest</code> for one that consumes the body. Returning a specific rejection type lets callers match on the failure instead of guessing from a status code.</p>
+<div class="codeWrap"><pre><code>impl&lt;S&gt; FromRequestParts&lt;S&gt; for ApiKey
+where S: Send + Sync {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(
+        parts: &amp;mut Parts, _: &amp;S
+    ) -> Result&lt;Self, Self::Rejection&gt; {
+        let key = parts.headers
+            .get("x-api-key").and_then(|v| v.to_str().ok())
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        Ok(ApiKey(key.to_owned()))
+    }
+}</code></pre></div>
+<h3 id="ch3-2" data-toc>3.2 Query, form and JSON bodies</h3>
+<p class="topic-desc">Serde does the parsing; axum decides the status when it fails.</p>
+<h4 id="ch3-2-query">Typed query strings</h4>
+<p>The <code>Query</code> extractor deserializes the query string into a struct. Use <code>Option&lt;T&gt;</code> for genuinely optional parameters and <code>#[serde(default)]</code> when a missing value has a meaningful default. Unknown keys are ignored, which makes additive client changes harmless.</p>
+<div class="codeWrap"><pre><code>#[derive(Deserialize)]
+struct ListParams { page: Option&lt;u32&gt;, per_page: Option&lt;u32&gt; }
+
+async fn list(Query(params): Query&lt;ListParams&gt;) -> String {
+    format!("page {} size {}", params.page.unwrap_or(1),
+            params.per_page.unwrap_or(20))
+}</code></pre></div>
+<h4 id="ch3-2-body-limit">Body size and failure shape</h4>
+<p>JSON extraction has a default size limit; a larger body is rejected before deserialization. Configure the limit at the router with <code>DefaultBodyLimit</code> when uploads are legitimate. Keep the error body consistent so clients can parse failures the same way they parse successes.</p>
+<div class="codeWrap"><pre><code>use axum::extract::DefaultBodyLimit;
+
+let app = Router::new()
+    .route("/uploads", post(upload))
+    .layer(DefaultBodyLimit::max(10 * 1024 * 1024));</code></pre></div>
+<div class="note"><strong>Rejection order matters.</strong> A body that is too large produces a 413; a body that is valid JSON but fails deserialization produces a 422. Test both paths, because clients handle them differently.</div>
+<h3 id="ch3-3" data-toc>3.3 State, headers and connections</h3>
+<p class="topic-desc">Several extractors exist for cross-cutting request data rather than payloads.</p>
+<h4 id="ch3-3-headers">Reading headers safely</h4>
+<p><code>HeaderMap</code> gives direct access to raw header values. Always treat them as untrusted input: use <code>to_str()</code>, handle duplicates explicitly, and never copy a host or forwarded header into a log or a URL without validation.</p>
+<div class="codeWrap"><pre><code>async fn who(headers: HeaderMap) -> String {
+    let agent = headers.get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("unknown");
+    format!("client: {agent}")
+}</code></pre></div>
+<h4 id="ch3-3-extension">Passing data from middleware</h4>
+<p>Middleware can insert values into <code>Extensions</code> and handlers can read them with the <code>Extension</code> extractor. This is the clean way to pass a request identifier or a authenticated principal without adding parameters to every handler signature.</p>
+<div class="codeWrap"><pre><code>use axum::extract::Extension;
+
+async fn handler(Extension(claims): Extension&lt;Claims&gt;) -> String {
+    format!("hello {}", claims.subject)
+}
+
+// in middleware:
+extensions.insert(Claims { subject: "user-42".into() });</code></pre></div>
+<h3 id="ch3-4" data-toc>3.4 Responses and streaming</h3>
+<p class="topic-desc">Handlers return anything implementing IntoResponse, including bodies that stream.</p>
+<h4 id="ch3-4-tuples">Status, headers and body</h4>
+<p>Tuple implementations of <code>IntoResponse</code> make common cases compact: <code>(StatusCode, HeaderMap, String)</code> sets all three parts of the response. For larger responses, implement <code>IntoResponse</code> on your own type so the mapping lives beside the type rather than in handlers.</p>
+<div class="codeWrap"><pre><code>use axum::{http::HeaderMap, response::IntoResponse};
+
+async fn download() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert("content-disposition",
+        "attachment; filename=report.csv".parse().unwrap());
+    (StatusCode::OK, headers, "id,name\n1,alpha\n")
+}</code></pre></div>
+<h4 id="ch3-4-stream">Streaming a body</h4>
+<p>A <code>Body::from_stream</code> response avoids buffering the whole payload in memory. It is the right shape for generated CSV, server-sent events and proxied upstream responses. Errors during streaming are reported through the stream, so logging belongs in the stream wrapper.</p>
+<div class="codeWrap"><pre><code>use axum::body::Body;
+use tokio_stream::{StreamExt, wrappers::IntervalStream};
+
+let stream = IntervalStream::new(tokio::time::interval(
+        std::time::Duration::from_secs(1)))
+    .map(|_| Ok::&lt;_, std::io::Error&gt;("tick\n".into()));
+let response = Body::from_stream(stream);</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch4" data-toc>4 · Middleware with Tower</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 4 · Middleware with Tower</button><div class="ch-toc-list"><a href="#ch4-1">4.1 Layers and the Service trait</a><a href="#ch4-2">4.2 Function middleware</a><a href="#ch4-3">4.3 CORS, compression and static files</a><a href="#ch4-4">4.4 Timeouts, limits and backpressure</a></div></div>
+<p class="topic-desc">Cross-cutting behaviour is a Tower layer, not a framework plugin. This chapter covers logging, CORS, timeouts and layer order.</p>
+<h3 id="ch4-1" data-toc>4.1 Layers and the Service trait</h3>
+<p class="topic-desc">A layer wraps a service and can act before and after the inner service responds.</p>
+<h4 id="ch4-1-trace">Adding request tracing</h4>
+<p><code>TraceLayer</code> from tower-http records method, path, status and latency for every request. It is the first layer most services add, because it makes every later problem easier to diagnose. Configure the classifiers so expected 404s are not logged as errors.</p>
+<div class="codeWrap"><pre><code>use tower_http::trace::TraceLayer;
+
+let app = Router::new()
+    .route("/health", get(health))
+    .layer(TraceLayer::new_for_http());</code></pre></div>
+<h4 id="ch4-1-order">Order determines meaning</h4>
+<p>Layers closest to the route run innermost. A timeout layer added after a trace layer sees only the work the trace layer does not already handle. Add authentication before caching so unauthenticated requests never populate the cache, and add tracing outermost so it observes the whole stack.</p>
+<div class="codeWrap"><pre><code>let app = Router::new()
+    .route("/private", get(private))
+    .layer(middleware::from_fn(authenticate))   // inner
+    .layer(TimeoutLayer::new(Duration::from_secs(5)))
+    .layer(TraceLayer::new_for_http());        // outermost</code></pre></div>
+<h3 id="ch4-2" data-toc>4.2 Function middleware</h3>
+<p class="topic-desc">For small policies, a function is clearer than a custom layer type.</p>
+<h4 id="ch4-2-fromfn">Before and after the handler</h4>
+<p><code>middleware::from_fn</code> wraps a handler with an async function that receives the request and the next middleware. It can inspect headers, reject early, or modify the response after <code>next.run</code> returns. Keep it small: a function that grows past a screen becomes a layer type.</p>
+<div class="codeWrap"><pre><code>async fn require_request_id(
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.headers().contains_key("x-request-id") {
+        next.run(request).await
+    } else {
+        (StatusCode::BAD_REQUEST, "missing x-request-id").into_response()
+    }
+}</code></pre></div>
+<h4 id="ch4-2-extensions">Injecting request data</h4>
+<p>Function middleware is also the natural place to generate a request identifier and insert it into extensions. The handler then extracts it without any parameter that is specific to the middleware. Remember to copy the identifier into the response so logs and clients can be correlated.</p>
+<div class="codeWrap"><pre><code>async fn request_id(mut request: Request, next: Next) -> Response {
+    let id = uuid::Uuid::new_v4().to_string();
+    request.extensions_mut().insert(RequestId(id.clone()));
+    let mut response = next.run(request).await;
+    response.headers_mut().insert("x-request-id",
+        id.parse().unwrap());
+    response
+}</code></pre></div>
+<h3 id="ch4-3" data-toc>4.3 CORS, compression and static files</h3>
+<p class="topic-desc">tower-http supplies the layers that almost every HTTP service eventually needs.</p>
+<h4 id="ch4-3-cors">CORS without wildcards in production</h4>
+<p>A permissive CORS policy is convenient in development and dangerous in production. List the origins you actually serve, restrict methods to those the API implements, and only allow credentials with explicit origins. A wildcard origin cannot be combined with credentials.</p>
+<div class="codeWrap"><pre><code>let cors = CorsLayer::new()
+    .allow_origin("https://app.example.com".parse::&lt;HeaderValue&gt;().unwrap())
+    .allow_methods([Method::GET, Method::POST])
+    .allow_headers([CONTENT_TYPE, AUTHORIZATION]);
+
+let app = Router::new().route("/api", get(api)).layer(cors);</code></pre></div>
+<h4 id="ch4-3-static">Serving assets</h4>
+<p>Serve static files from a dedicated service mounted under a prefix rather than from a catch-all handler. It keeps path canonicalisation and content-type handling in one well-tested component, and leaves your own routes free to return JSON errors.</p>
+<div class="codeWrap"><pre><code>use tower_http::services::ServeDir;
+
+let app = Router::new()
+    .nest_service("/assets", ServeDir::new("public"))
+    .with_state(state);</code></pre></div>
+<h3 id="ch4-4" data-toc>4.4 Timeouts, limits and backpressure</h3>
+<p class="topic-desc">A service that cannot bound its work will eventually exhaust its runtime.</p>
+<h4 id="ch4-4-timeout">Bounding a request</h4>
+<p>A timeout layer caps total request time, including handler work. It does not cancel the underlying database query unless that query is tied to the request future, so use database-level statement timeouts as well. Return a 504 rather than letting the client wait indefinitely.</p>
+<div class="codeWrap"><pre><code>let app = Router::new()
+    .route("/search", get(search))
+    .layer(TimeoutLayer::new(Duration::from_secs(3)));</code></pre></div>
+<div class="warn"><strong>Timeouts are not cancellation.</strong> A dropped future stops waiting for a result; it does not necessarily stop work already sent to another system. Pair request timeouts with statement timeouts and bounded pools.</div>
+<h4 id="ch4-4-concurrency">Limiting concurrent work</h4>
+<p>A concurrency limit protects a downstream dependency from a burst of requests. Tower provides a semaphore-based layer; put it around the routes that use the scarce resource, not around the whole application, so cheap health checks remain available during a surge.</p>
+<div class="codeWrap"><pre><code>let semaphore = tower::limit::ConcurrencyLimitLayer::new(32);
+let app = Router::new()
+    .route("/report", get(report))
+    .layer(semaphore);</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch5" data-toc>5 · Errors, testing and deployment</h2>
+<div class="ch-toc"><button type="button" class="ch-toc-head" aria-expanded="true"><span class="arrow">▸</span>Contents &middot; 5 · Errors, testing and deployment</button><div class="ch-toc-list"><a href="#ch5-1">5.1 An application error type</a><a href="#ch5-2">5.2 Testing handlers and routers</a><a href="#ch5-3">5.3 Shutdown and deployment</a></div></div>
+<p class="topic-desc">An application error type gives every failure a consistent response. Tests and a clean shutdown turn a working service into an operable one.</p>
+<h3 id="ch5-1" data-toc>5.1 An application error type</h3>
+<p class="topic-desc">One error enum, one IntoResponse implementation, and handlers that return Result.</p>
+<h4 id="ch5-1-apperror">Mapping errors to responses</h4>
+<p>Define an enum for the failures your service can report, derive <code>thiserror::Error</code>, and implement <code>IntoResponse</code> once. Each variant chooses its status code and the JSON body shape. Handlers then use <code>?</code> without ever constructing an HTTP response themselves.</p>
+<div class="codeWrap"><pre><code>#[derive(Debug, thiserror::Error)]
+enum AppError {
+    #[error("not found")] NotFound,
+    #[error("database: {0}")] Database(#[from] sqlx::Error),
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Self::NotFound =&gt; StatusCode::NOT_FOUND,
+            Self::Database(_) =&gt; StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, Json(json!({ "error": self.to_string() }))).into_response()
+    }
+}</code></pre></div>
+<h4 id="ch5-1-result">Using the error in handlers</h4>
+<p>A handler returning <code>Result&lt;Json&lt;T&gt;, AppError&gt;</code> is easy to read and easy to test: the success path returns the payload, and the failure path returns a variant. Resist the urge to return <code>StatusCode</code> everywhere; it throws away the reason a request failed.</p>
+<div class="codeWrap"><pre><code>async fn get_user(
+    State(db): State&lt;PgPool&gt;, Path(id): Path&lt;u64&gt;
+) -&gt; Result&lt;Json&lt;User&gt;, AppError&gt; {
+    let user = sqlx::query_as::&lt;_, User&gt;("SELECT * FROM users WHERE id = $1")
+        .bind(id as i64).fetch_optional(&amp;db).await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(user))
+}</code></pre></div>
+<h3 id="ch5-2" data-toc>5.2 Testing handlers and routers</h3>
+<p class="topic-desc">A router is a Service, so it can be exercised in memory without binding a port.</p>
+<h4 id="ch5-2-oneshot">One request, no network</h4>
+<p>Bring in <code>tower::ServiceExt</code> and call <code>oneshot</code> on the router. The request is built with <code>Request::builder</code>, and the response body is collected with <code>axum::body::to_bytes</code>. This style runs in milliseconds and keeps tests independent of ports and sockets.</p>
+<div class="codeWrap"><pre><code>use tower::ServiceExt; // for oneshot()
+
+#[tokio::test]
+async fn health_returns_ok() {
+    let app = router(test_state());
+    let response = app.oneshot(
+        Request::builder().uri("/health").body(Body::empty()).unwrap()
+    ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}</code></pre></div>
+<h4 id="ch5-2-json">Asserting JSON bodies</h4>
+<p>For API tests, collect the body and deserialize it into <code>serde_json::Value</code>, then assert on individual fields. A full-string comparison makes tests brittle when an unrelated field is added. Keep a small set of helper functions that build requests with a JSON body and decode responses.</p>
+<div class="codeWrap"><pre><code>let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+    .await.unwrap();
+let value: Value = serde_json::from_slice(&amp;body).unwrap();
+assert_eq!(value["error"], "not found");</code></pre></div>
+<h3 id="ch5-3" data-toc>5.3 Shutdown and deployment</h3>
+<p class="topic-desc">A production service must stop cleanly, expose health and be reproducible.</p>
+<h4 id="ch5-3-shutdown">Graceful shutdown</h4>
+<p>Wait for a termination signal and call <code>with_graceful_shutdown</code> on the server. In-flight requests finish, new connections stop being accepted, and the process exits when the listener is drained. This is what makes rolling deploys safe.</p>
+<div class="codeWrap"><pre><code>async fn shutdown_signal() {
+    let _ = tokio::signal::unix::signal(
+        tokio::signal::unix::SignalKind::terminate()
+    ).unwrap().recv().await;
+    tracing::info!("shutting down");
+}
+
+axum::serve(listener, app)
+    .with_graceful_shutdown(shutdown_signal())
+    .await.unwrap();</code></pre></div>
+<h4 id="ch5-3-docker">A reproducible image</h4>
+<p>Build in a Rust stage and copy only the release binary into a slim runtime image. The resulting image has no compiler, no source tree and a small attack surface. Pass configuration through environment variables so the same image works in every environment.</p>
+<div class="codeWrap"><pre><code>FROM rust:1.85 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+COPY --from=build /src/target/release/my-service /usr/local/bin/
+EXPOSE 3000
+CMD ["my-service"]</code></pre></div>
+<div class="tip"><strong>Health before traffic.</strong> Wire a readiness probe to <code>/health</code> that checks the database pool, then point the load balancer at it. A process that is listening but not ready is worse than one that is down.</div>
+</section>
+</main>
+
+<button id="toTop" class="to-top" type="button" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+  <span class="to-top-txt">Back to top</span>
+</button>
+
+<footer>
+  <div class="foot-inner">
+    <p><strong>Axum.</strong> One-page interactive textbook. Progress is saved in your browser (theme, last chapter). Open in any modern browser. No internet needed.</p>
+  </div>
+</footer>
+
+<script src="assets/shell.js" defer></script>
+</body>
+</html>
