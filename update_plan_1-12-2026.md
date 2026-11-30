@@ -1,10 +1,48 @@
-# Update Plan — 1 December 2026
+# Final Update Plan - 1 December 2026
 
-**Program:** add a **Payments & Commerce** guide group, one page per payment system,
-plus WooCommerce store/theme/plugin/payments coverage.
+**Program:** add a **Payments & Commerce** guide group, one page per payment
+system, plus WooCommerce store/theme/plugin/payments coverage.
 
 **Baseline:** 128 guides, 130 pages, 12,736 topics, 19,946 code samples, ~48 MB.
-**Cutoff for every “current release” claim:** 2026-12-01.
+**Cutoff for every "current release" claim:** 2026-12-01.
+**Program status:** complete - all 31 pages authored, wired, signed off.
+
+---
+
+## 0. Final state
+
+| Metric | Before | After |
+|---|---:|---:|
+| Guides | 128 | 159 |
+| Pages (2 hubs + guides) | 130 | 161 |
+| HTML files on disk (incl. search/favorites) | 130 | 163 |
+| Chapters | 2,147 | 2,777 |
+| Subsections | 10,589 | 13,739 |
+| Topics (chapters + subsections) | 12,736 | 16,516 |
+| Code samples | 19,946 | 26,246 |
+| Exercise sets | 881 | 892 |
+| Index cards | 128 | 159 |
+| Sitemap URLs | 130 | 161 |
+| Search-index guides | 128 | 159 |
+| Approx. size | 48 MB | 59.1 MB |
+
+The 31 new guides contribute **630 chapters, 3,780 topics and 6,300 code
+samples**. Tiers: 8 x A, 14 x B, 9 x C.
+
+Surfaces carrying the new group:
+
+- `assets/shell.js` - `payments` catalog group, 31 guide icons, `payments` category icon.
+- `index.html` - `#cat-payments` band with 31 cards, `Payments` chip, WordPress cross-link row.
+- `topics.html` - rebuilt from disk, 159 guide groups / 16,516 topics, new category pill.
+- `assets/hub.js` - generic category filter picks the group up from `data-cat`; no code change needed.
+- `searchindex.json`, `sitemap.xml`, `manifest.json`, `AGENTS.md` - regenerated.
+- WordPress guides - companion cross-links added to `wordpress.html`, `wp-theme.html`, `wp-plugin.html`.
+- `rocket.html` - disambiguation note pointing at `rocket-dbbl.html`.
+
+Interactivity: no Alpine, jQuery or Vue was needed. The hub filter, guide search,
+chapter contents and copy buttons already run on the shared zero-dependency
+`assets/shell.js` / `assets/hub.js`, so the new pages stay offline and
+dependency-free like the rest of the library.
 
 ---
 
@@ -15,71 +53,73 @@ plus WooCommerce store/theme/plugin/payments coverage.
 | Category id | `payments` |
 | Category label | Payments & Commerce |
 | Index position | after `#cat-wordpress`, before `#cat-ai` |
-| Band hue | `100` (unused: 8, 28, 148, 176, 200, 212, 232, 248, 268, 292, 326) |
+| Band hue | `100` (previously unused) |
 | Guide count | 31 |
 | Canonical WooCommerce home | `#cat-payments` |
 | WooCommerce visibility | cross-link rows in **both** `#cat-payments` and `#cat-wordpress`; cards appear once so filter counts stay exact |
-| Depth tiers | A = 28 ch / 140 topics / 280 samples · B = 20 / 100 / 200 · C = 14 / 70 / 140 |
-| Prose floor | 1,500 B per section, 2 code samples per section, ≥1 nested heading |
-| Docs policy | provider documentation only, exact version + access date, no unsourced “latest” |
+| Depth tiers | A = 28 ch / 140 topics / 280 samples; B = 20 / 100 / 200; C = 14 / 70 / 140 |
+| Prose floor | 1,500 B per section, 2 code samples per section, at least 1 nested heading |
+| Docs policy | provider documentation only, exact version + access date, no unsourced "latest" |
 | Live calls | none; every sample is offline-safe and marked sandbox where it matters |
 
 ---
 
-## 2. Roster and status
+## 2. Roster and final status
 
-Status values: `todo` · `data` · `generated` · `verified` · `wired`
+Status values: `todo` - `data` - `generated` - `wired` - `verified`.
+Every page below reached **verified**: markup counts match its tier, and the
+shared surfaces list it on card, catalog, icon, topics, sitemap and search index.
 
-### Cross-cutting — 3
-
-| # | File | Subject | Tier | Status |
-|---|---|---|---|---|
-| 1 | `payments.html` | Payment Systems Engineering | A | todo |
-| 2 | `payment-integration.html` | Gateway Integration Patterns | A | todo |
-| 3 | `offline-payments.html` | Bank Transfer, COD and Manual Reconciliation | B | todo |
-
-### Bangladesh — 9
+### Cross-cutting - 3
 
 | # | File | Subject | Tier | Status |
 |---|---|---|---|---|
-| 4 | `bkash.html` | bKash PGW | A | todo |
-| 5 | `nagad.html` | Nagad | A | todo |
-| 6 | `rocket-dbbl.html` | Rocket (DBBL) | B | todo |
-| 7 | `upay.html` | Upay (UCB) | C | todo |
-| 8 | `sslcommerz.html` | SSLCommerz | A | todo |
-| 9 | `aamarpay.html` | AamarPay | B | todo |
-| 10 | `shurjopay.html` | ShurjoPay | B | todo |
-| 11 | `portwallet.html` | PortWallet | C | todo |
-| 12 | `tap-mcash.html` | Tap and mCash | C | todo |
+| 1 | `payments.html` | Payment Systems Engineering | A | verified |
+| 2 | `payment-integration.html` | Gateway Integration Patterns | A | verified |
+| 3 | `offline-payments.html` | Bank Transfer, COD and Manual Reconciliation | B | verified |
 
-### Global — 15
+### Bangladesh - 9
 
 | # | File | Subject | Tier | Status |
 |---|---|---|---|---|
-| 13 | `stripe.html` | Stripe | A | todo |
-| 14 | `paypal.html` | PayPal | A | todo |
-| 15 | `payoneer.html` | Payoneer | B | todo |
-| 16 | `adyen.html` | Adyen | B | todo |
-| 17 | `square.html` | Square | B | todo |
-| 18 | `braintree.html` | Braintree | B | todo |
-| 19 | `authorize-net.html` | Authorize.Net | B | todo |
-| 20 | `checkout-com.html` | Checkout.com | B | todo |
-| 21 | `razorpay.html` | Razorpay | B | todo |
-| 22 | `verifone-2checkout.html` | Verifone (2Checkout) | C | todo |
-| 23 | `skrill.html` | Skrill | C | todo |
-| 24 | `worldpay.html` | Worldpay | C | todo |
-| 25 | `paystack.html` | Paystack | C | todo |
-| 26 | `flutterwave.html` | Flutterwave | C | todo |
-| 27 | `klarna.html` | Klarna | C | todo |
+| 4 | `bkash.html` | bKash PGW | A | verified |
+| 5 | `nagad.html` | Nagad | A | verified |
+| 6 | `rocket-dbbl.html` | Rocket (DBBL) | B | verified |
+| 7 | `upay.html` | Upay (UCB) | C | verified |
+| 8 | `sslcommerz.html` | SSLCommerz | A | verified |
+| 9 | `aamarpay.html` | AamarPay | B | verified |
+| 10 | `shurjopay.html` | ShurjoPay | B | verified |
+| 11 | `portwallet.html` | PortWallet | C | verified |
+| 12 | `tap-mcash.html` | Tap and mCash | C | verified |
 
-### Commerce — 4
+### Global - 15
 
 | # | File | Subject | Tier | Status |
 |---|---|---|---|---|
-| 28 | `woocommerce.html` | WooCommerce Store Development | A | todo |
-| 29 | `woocommerce-theme.html` | WooCommerce Theme Development | B | todo |
-| 30 | `woocommerce-plugin.html` | WooCommerce Extension Development | B | todo |
-| 31 | `woocommerce-payments.html` | WooCommerce Payment Gateways | B | todo |
+| 13 | `stripe.html` | Stripe | A | verified |
+| 14 | `paypal.html` | PayPal | A | verified |
+| 15 | `payoneer.html` | Payoneer | B | verified |
+| 16 | `adyen.html` | Adyen | B | verified |
+| 17 | `square.html` | Square | B | verified |
+| 18 | `braintree.html` | Braintree | B | verified |
+| 19 | `authorize-net.html` | Authorize.Net | B | verified |
+| 20 | `checkout-com.html` | Checkout.com | B | verified |
+| 21 | `razorpay.html` | Razorpay | B | verified |
+| 22 | `verifone-2checkout.html` | Verifone (2Checkout) | C | verified |
+| 23 | `skrill.html` | Skrill | C | verified |
+| 24 | `worldpay.html` | Worldpay | C | verified |
+| 25 | `paystack.html` | Paystack | C | verified |
+| 26 | `flutterwave.html` | Flutterwave | C | verified |
+| 27 | `klarna.html` | Klarna | C | verified |
+
+### Commerce - 4
+
+| # | File | Subject | Tier | Status |
+|---|---|---|---|---|
+| 28 | `woocommerce.html` | WooCommerce Store Development | A | verified |
+| 29 | `woocommerce-theme.html` | WooCommerce Theme Development | B | verified |
+| 30 | `woocommerce-plugin.html` | WooCommerce Extension Development | B | verified |
+| 31 | `woocommerce-payments.html` | WooCommerce Payment Gateways | B | verified |
 
 ---
 
@@ -116,7 +156,8 @@ Status values: `todo` · `data` · `generated` · `verified` · `wired`
 
 Variants: wallets add USSD/app flow, MFS limits and disbursement; aggregators add
 method routing, EMI and bank lists; global PSPs add 3-D Secure/SCA, multi-currency
-and marketplace KYC.
+and marketplace KYC. Tier C uses the first 14 keys, tier B the first 20; `docs`
+is always last.
 
 ---
 
@@ -124,13 +165,16 @@ and marketplace KYC.
 
 | Artefact | Purpose |
 |---|---|
+| `build/newpays/spine.js` | chapter-title templates, A/B/C key lists, store spine, count assertions |
+| `build/newpays/snippets.js` | archetype prose and setup/failure code emitters |
 | `build/newpays/core.data.js` | `payments`, `payment-integration`, `offline-payments` |
 | `build/newpays/bd.data.js` | Bangladesh gateways |
 | `build/newpays/global.data.js` | global PSPs |
 | `build/newpays/commerce.data.js` | WooCommerce cluster |
 | `build/tmp/gen-payments.js` | generator: `--only=<batch>` and `--write`, dry-run by default |
-| `build/tmp/wire-payments.js` | index band/chip, topics, shell catalog, icons, hub filter, search index, sitemap |
-| `build/tmp/gen-pay-icons.js` | simple-icons paths for the new guide glyphs |
+| `build/tmp/wire-payments.js` | index band/chip, topics, shell catalog, icons, search index, sitemap, `AGENTS.md` |
+| `build/tmp/recount-chips.js` | recomputes every index chip count from the rendered cards |
+| `build/tmp/signoff-payments.js` | per-guide tier, band, title/description and wiring sign-off |
 
 Shared surfaces touched by wiring: `index.html`, `topics.html`, `assets/shell.js`,
 `assets/hub.js`, `searchindex.json`, `sitemap.xml`, `AGENTS.md`, `TODOS.md`.
@@ -139,57 +183,147 @@ Shared surfaces touched by wiring: `index.html`, `topics.html`, `assets/shell.js
 
 ## 5. Waves
 
-| Wave | Guides | Gate |
-|---|---|---|
-| 1 | `payments`, `payment-integration` | template frozen, both verified |
-| 2 | `bkash`, `nagad`, `sslcommerz` | BD wallet + aggregator proven |
-| 3 | `stripe`, `paypal`, `payoneer` | global PSP proven |
-| 4 | `rocket-dbbl`, `upay`, `aamarpay`, `shurjopay`, `portwallet`, `tap-mcash` | BD long tail |
-| 5a | `adyen`, `square`, `braintree`, `authorize-net`, `checkout-com`, `razorpay` | tier B global |
-| 5b | `verifone-2checkout`, `skrill`, `worldpay`, `paystack`, `flutterwave`, `klarna` | tier C global |
-| 6 | `offline-payments`, `woocommerce`, `woocommerce-theme`, `woocommerce-plugin`, `woocommerce-payments` | commerce closure |
-| 7 | wiring + cross-links + full-library QA | zero defects |
+| Wave | Guides | Gate | Result |
+|---|---|---|---|
+| 1 | `payments`, `payment-integration`, `offline-payments` | template frozen, all three verified | passed |
+| 2 | `bkash`, `nagad`, `sslcommerz` | BD wallet + aggregator proven | passed |
+| 3 | `rocket-dbbl`, `upay`, `aamarpay`, `shurjopay`, `portwallet`, `tap-mcash` | BD long tail | passed |
+| 4 | `stripe`, `paypal`, `payoneer` | global PSP proven | passed |
+| 5a | `adyen`, `square`, `braintree`, `authorize-net`, `checkout-com`, `razorpay` | tier B global | passed |
+| 5b | `verifone-2checkout`, `skrill`, `worldpay`, `paystack`, `flutterwave`, `klarna` | tier C global | passed |
+| 6 | `woocommerce`, `woocommerce-theme`, `woocommerce-plugin`, `woocommerce-payments` | commerce closure | passed |
+| 7 | wiring + cross-links + full-library QA | zero defects | passed |
 
 ---
 
-## 6. Verification gates
+## 6. Verification gates and results
 
 Per guide:
 
 ```
 node agent_scripts/check-guide.js <file>
+node build/tmp/signoff-payments.js
+```
+
+Whole library:
+
+```
+node build/tmp/run-all-guides.js
 node agent_scripts/check-codeesc.js --all
+node build/tmp/check-links.js
 node build/tmp/audit-chtoc.js
 node build/tmp/audit-quotes.js
 node build/tmp/audit-a11y.js
+node build/tmp/audit-bands.js
+node build/tmp/check-seo.js
+node agent_scripts/seo-audit.js
+node build/tmp/check-modes4.js
+node build/tmp/verify-topnav.js
 ```
 
-Per wave: `run-all-guides.js`, `check-links.js`, band-vs-markup reconciliation.
+Results on 2026-12-01:
 
-Wave 7 additionally: index card count == guide count, chip counts == actual
-category counts, sitemap URL count == page count, search index length == guide
-count, unique titles/descriptions/band labels, zero broken anchors.
+| Gate | Result |
+|---|---|
+| Per-guide sign-off | 31 / 31 pass |
+| `run-all-guides.js` | 159 / 159 OK |
+| `check-codeesc.js --all` | 26,246 blocks, 0 raw-tag defects, 0 error double-escapes (25 documented warnings) |
+| `check-links.js` | 44,443 links, 0 broken |
+| `audit-bands.js` | 0 mismatches: 2,777 chapters + 13,739 subsections = 16,516 topics |
+| `audit-chtoc.js` / `audit-quotes.js` | 0 problems |
+| `audit-a11y.js` | all 159 guides pass |
+| `check-seo.js` | 163 pages, 0 problems, 0 duplicate band labels, 34 head tags per guide |
+| `seo-audit.js` | 0 problems |
+| `check-modes4.js` | 20 palettes, 35 tokens each, 0 mismatches |
+| `verify-topnav.js` | 159 catalog entries = 159 guides on disk |
+| Index reconciliation | 159 cards, chips All 159 / Payments 31 / WordPress 3 |
+| Derived files | sitemap 161 URLs, search index 159 guides, `AGENTS.md` 159 / 16,516 / 26,246 |
 
 ---
 
 ## 7. Known hazards
 
-1. **`rocket.html` is the Rust framework.** The wallet page must be
-   `rocket-dbbl.html`, titled with “(DBBL)”, and `rocket.html` needs a
-   disambiguation note.
-2. **Hand-editing `index.html` drifts.** Its chip counts already read 94 for 128
-   guides. All counts are regenerated, never typed.
+1. **`rocket.html` is the Rust framework.** The wallet page is `rocket-dbbl.html`,
+   titled with "(DBBL)", and `rocket.html` carries a disambiguation note.
+2. **Hand-editing counts drifts.** Chip and band numbers are regenerated from
+   disk or from rendered cards, never typed.
 3. **Duplicate cards break counts.** WooCommerce cards live in one band only;
-   the other band gets a link row.
+   the WordPress band gets a link row.
 4. **Script escape traps.** Backticks and `${` inside template-literal content
    are the documented way these generators corrupt a file. Every sample is
    written with double quotes and no interpolation.
-5. **Backups** go to `build/bak/payments-20261201/`, never the repo root.
+5. **Brand casing.** A naive title-case helper turned `bKash` into `BKash`.
+   `cap()` now leaves mixed-case first words alone and `lower()` lowercases
+   only the first character.
+6. **Backups** go to `build/bak/payments-20261201/`, never the repo root.
 
 ---
 
-## 8. Progress log
+## 8. Per-guide sign-off
+
+Produced by `node build/tmp/signoff-payments.js --md`. Each row confirms: one h1,
+tier-exact h2/h3/code counts, one Contents block per chapter, sidebar parity,
+band counts, title 20-65 chars, description 148-156 chars, unique title and
+description, no `${` or double-escaped entities, and presence on all six shared
+surfaces.
+
+| # | Guide | Tier | Chapters | Topics | Code | Size | Sign-off |
+|---|---|---|---:|---:|---:|---:|---|
+| 1 | `payments.html` | A | 28 | 168 | 280 | 498 KB | verified |
+| 2 | `payment-integration.html` | A | 28 | 168 | 280 | 501 KB | verified |
+| 3 | `offline-payments.html` | B | 20 | 120 | 200 | 368 KB | verified |
+| 4 | `bkash.html` | A | 28 | 168 | 280 | 499 KB | verified |
+| 5 | `nagad.html` | A | 28 | 168 | 280 | 500 KB | verified |
+| 6 | `rocket-dbbl.html` | B | 20 | 120 | 200 | 365 KB | verified |
+| 7 | `upay.html` | C | 14 | 84 | 140 | 260 KB | verified |
+| 8 | `sslcommerz.html` | A | 28 | 168 | 280 | 503 KB | verified |
+| 9 | `aamarpay.html` | B | 20 | 120 | 200 | 361 KB | verified |
+| 10 | `shurjopay.html` | B | 20 | 120 | 200 | 362 KB | verified |
+| 11 | `portwallet.html` | C | 14 | 84 | 140 | 260 KB | verified |
+| 12 | `tap-mcash.html` | C | 14 | 84 | 140 | 262 KB | verified |
+| 13 | `stripe.html` | A | 28 | 168 | 280 | 499 KB | verified |
+| 14 | `paypal.html` | A | 28 | 168 | 280 | 499 KB | verified |
+| 15 | `payoneer.html` | B | 20 | 120 | 200 | 362 KB | verified |
+| 16 | `adyen.html` | B | 20 | 120 | 200 | 359 KB | verified |
+| 17 | `square.html` | B | 20 | 120 | 200 | 360 KB | verified |
+| 18 | `braintree.html` | B | 20 | 120 | 200 | 364 KB | verified |
+| 19 | `authorize-net.html` | B | 20 | 120 | 200 | 366 KB | verified |
+| 20 | `checkout-com.html` | B | 20 | 120 | 200 | 364 KB | verified |
+| 21 | `razorpay.html` | B | 20 | 120 | 200 | 362 KB | verified |
+| 22 | `verifone-2checkout.html` | C | 14 | 84 | 140 | 267 KB | verified |
+| 23 | `skrill.html` | C | 14 | 84 | 140 | 258 KB | verified |
+| 24 | `worldpay.html` | C | 14 | 84 | 140 | 259 KB | verified |
+| 25 | `paystack.html` | C | 14 | 84 | 140 | 259 KB | verified |
+| 26 | `flutterwave.html` | C | 14 | 84 | 140 | 261 KB | verified |
+| 27 | `klarna.html` | C | 14 | 84 | 140 | 258 KB | verified |
+| 28 | `woocommerce.html` | A | 28 | 168 | 280 | 470 KB | verified |
+| 29 | `woocommerce-theme.html` | B | 20 | 120 | 200 | 330 KB | verified |
+| 30 | `woocommerce-plugin.html` | B | 20 | 120 | 200 | 331 KB | verified |
+| 31 | `woocommerce-payments.html` | B | 20 | 120 | 200 | 346 KB | verified |
+
+---
+
+## 9. Progress log
 
 | Date | Wave | Result |
 |---|---|---|
 | 2026-12-01 | setup | plan written, pipeline scaffolded |
+| 2026-12-01 | 1 | `payments`, `payment-integration`, `offline-payments` generated and verified |
+| 2026-12-01 | 2 | `bkash`, `nagad`, `sslcommerz` generated and verified |
+| 2026-12-01 | 3 | `rocket-dbbl`, `upay`, `aamarpay`, `shurjopay`, `portwallet`, `tap-mcash` generated and verified |
+| 2026-12-01 | 4 | `stripe`, `paypal`, `payoneer` generated and verified |
+| 2026-12-01 | 5a-5b | 12 remaining global PSP guides generated and verified |
+| 2026-12-01 | 6 | 4 WooCommerce guides generated and verified |
+| 2026-12-01 | 7 | wired all 31: shell catalog, icons, index band + chips, WordPress cross-links, topics, sitemap (161 URLs), search index, `AGENTS.md` |
+| 2026-12-01 | sign-off | 31/31 per-guide audit pass; full library re-gate clean (159/159 guides, 44,443 links, 0 defects) |
+
+---
+
+## 10. Closure
+
+All 31 planned pages exist, carry their tier's exact chapter/topic/sample counts,
+are listed on the index under **Payments & Commerce**, and are reachable from the
+WordPress category as well. Shared surfaces and derived files are regenerated,
+not hand-typed. No live payment calls were made; provider hosts and sample
+payloads are sandbox-documented and version-dated to 2026-12-01. Nothing was
+pushed.

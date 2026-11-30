@@ -4,15 +4,15 @@
 
 A static, zero-dependency knowledge library for software engineering topics. One `.html` file per topic, with all styling and client behaviour coming from **two shared asset files**. No build step in the shipped output, no framework, no package manager, no CDN.
 
-**130 pages: 2 hubs + 128 guides.** Work state lives in **`TODOS.md`** — read it before starting work, update it when done.
+**161 pages: 2 hubs + 159 guides.** Work state lives in **`TODOS.md`** — read it before starting work, update it when done.
 
 ## Architecture at a Glance
 
 | Layer | Details |
 |---|---|
-| **Entry point** | `index.html` — the landing page. Linked from every header on all 130 pages. |
+| **Entry point** | `index.html` — the landing page. Linked from every header on all 161 pages. |
 | **Topic index** | `topics.html` — every chapter in the library, searchable, each linking to its anchor. |
-| **Guides** | 128 `.html` files, one per technology. |
+| **Guides** | 159 `.html` files, one per technology. |
 | **Launcher** | `CMD.bat` — runs `start`, opening `index.html` in the default browser. |
 | **Shared CSS** | `assets/shell.css` — brand tokens, guide chrome, nav, scrollbars. |
 | **Hub CSS** | `assets/hub.css` — only the two hub pages. Loaded *in addition to* `shell.css`. |
@@ -38,7 +38,7 @@ A static, zero-dependency knowledge library for software engineering topics. One
 
 - All-lowercase, hyphen-separated: `laravel-vue.html`, `dotnet-vue.html`, `vue-nuxt-capacitor.html`
 - One file = one technology/topic
-- `<title>` follows `"<Subject> - <Descriptor>"`, unique across all 130 pages
+- `<title>` follows `"<Subject> - <Descriptor>"`, unique across all 161 pages
 
 ## Anatomy of a Guide File
 
@@ -85,7 +85,7 @@ A static, zero-dependency knowledge library for software engineering topics. One
 When editing or creating a guide, **never break these**:
 
 1. **Colours come from tokens.** Never hard-code a colour; use `var(--*)`. Every token has a `[data-theme="dark"]` counterpart. The only exemptions are the four wordmark declarations in the split-gradient block, which reproduce the artwork.
-2. **Header lockup is identical on all 130 pages.** `logo.png` → `Amin` → `360iT` → chevron → page name. Edit it in `assets/shell.css` and the generators, never one file.
+2. **Header lockup is identical on all 161 pages.** `logo.png` → `Amin` → `360iT` → chevron → page name. Edit it in `assets/shell.css` and the generators, never one file.
 3. **Class prefix is `am-`, tokens are `--am-*`.** The old `w3-` / `--ws-` prefixes are gone.
 4. **Code blocks**: `<div class="codeWrap"><pre><code>…</code></pre></div>`, entity-escaped once, never hand-highlighted. See "The codeWrap contract" below — the opener, the closer and the *element* all have to agree.
 5. **Callouts**: only `tip` / `warn` / `note`.
@@ -166,7 +166,7 @@ Every page opens with a skip link, and it is the **first focusable element** in
 ```
 
 This is WCAG 2.4.1, and it is not theoretical here: the header carries a burger,
-the logo, a Guides dropdown listing all 128 guides, the mode control and the
+the logo, a Guides dropdown listing all 159 guides, the mode control and the
 theme toggle, so a keyboard user otherwise tabs through roughly a hundred stops
 before reaching the first heading.
 
@@ -177,7 +177,7 @@ Three things are load-bearing:
   or `visibility:hidden` removes it from the tab order entirely, which is the
   opposite of the point.
 - **The target must exist on every page.** Guides have `main#content`. The two
-  hubs carry `<main class="am-main">` and were given `id="content"` so all 132
+  hubs carry `<main class="am-main">` and were given `id="content"` so all 163
   pages have exactly one skip target.
 - **`main#content` carries `scroll-margin-top`.** The header is sticky, so a
   bare jump lands the first heading underneath it.
@@ -199,9 +199,9 @@ definitions are not written down anywhere else:
 | `code samples` | canonical `codeWrap` blocks | 424 |
 
 `topics` is the one that gets misread. It is *not* the subsection count on its
-own, so comparing it against `<h3>` alone reports a false mismatch on all 128
-guides. Library-wide the two happen to coincide — 2147 chapters + 10589
-subsections = 12736 — which is why `topics.html`'s "12,736 topics" and the sum of
+own, so comparing it against `<h3>` alone reports a false mismatch on all 159
+guides. Library-wide the two happen to coincide — 2,777 chapters + 13,739
+subsections = 16,516 — which is why `topics.html`'s "16,516 topics" and the sum of
 every band's `topics` agree, and why a per-guide mismatch means only one thing:
 that guide's chapter or subsection count is wrong.
 
@@ -335,7 +335,7 @@ These tokens live in `:root` and **must not** appear in any of the 20 palette bl
 
 ## Per-chapter Contents
 
-Every chapter with sub-headings carries a `.ch-toc` block directly after its `<h2>`: a `.ch-toc-head` button that toggles `.collapsed`, and a `.ch-toc-list` of links. It is pre-rendered into all 72 guides, with `shell.js` building it at runtime only as a fallback.
+Every chapter with sub-headings carries a `.ch-toc` block directly after its `<h2>`: a `.ch-toc-head` button that toggles `.collapsed`, and a `.ch-toc-list` of links. It is pre-rendered into all 159 guides, with `shell.js` building it at runtime only as a fallback.
 
 The list is **vertical, one entry per line**, with a spine-and-node rail drawn in CSS. It was once `grid-template-columns:repeat(auto-fill,minmax(280px,1fr))`, which is wrong here: a chapter's contents is a *sequence* (3.1, then 3.2), and a row-flowing grid put 3.1 beside 3.3, so reading order stopped matching document order — and every individual declaration was legal CSS, so nothing caught it.
 
@@ -453,7 +453,7 @@ Run from `build/`. All must pass before a change is done.
 
 | Script | Checks |
 |---|---|
-| `finalcheck.js` | **does not exist here** — would check 130 pages: brand tokens + contrast, lockup uniformity, theme default, back-to-top, links/anchors, index-nav-disk parity, TOCs, hub leanness, CSS integrity |
+| `finalcheck.js` | **does not exist here** — would check 161 pages: brand tokens + contrast, lockup uniformity, theme default, back-to-top, links/anchors, index-nav-disk parity, TOCs, hub leanness, CSS integrity |
 | `seoverify.js` | SEO: 24 head tags per page, uniqueness, description length, JSON-LD, sitemap, one `h1` before the first `h2` |
 | `verifyhub.js` | Hub selector/JS alignment, tag balance, styled classes, resolvable hrefs |
 | `verifymodes.js` | Ten colour modes consistent across `modes.js`, `shell.js` and `shell.css`; 20 palette blocks of 35 tokens; the base `:root` / dark blocks correct **without** `data-mode`; both generators carry both axes; cascade order |
@@ -489,7 +489,7 @@ here are in `agent_scripts/` and `build/tmp/`, and they cover less.
 | `agent_scripts/check-guide.js <file>` | Per guide: one `h1`, `h2`==sections, every `h2`/`h3` carries `data-toc`, one `nav#toc`, one `ch-toc` per section, no heading closed by the wrong tag, no duplicate element ids, sidebar chapter parity, all three band counts, description length, and double-escaped entities that are **not** inside a `<code>` span or a code sample |
 | `agent_scripts/check-codeesc.js --all` | Every code sample in every guide for raw `<` and bare `&`. Scans **canonical openers only** — see "The codeWrap contract" |
 | `agent_scripts/validate-fragment.js <frag>` | A build fragment before it is spliced into a guide |
-| `build/tmp/run-all-guides.js` | Runs `check-guide.js` across all 128 and summarises |
+| `build/tmp/run-all-guides.js` | Runs `check-guide.js` across all 159 and summarises |
 | `build/tmp/check-links.js` | Link and anchor integrity, with code samples stripped first — otherwise every sample's own `href="app/tokens.css"` reads as broken |
 | `build/tmp/check-modes4.js` | All 20 palette blocks declare exactly the base palette's 35 tokens, no more and no fewer |
 | `build/tmp/contrast.js` | WCAG AA on the brand pairs and the scrollbar thumb, both themes |
@@ -720,14 +720,16 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 
 ## File Index
 
-128 guides, 12736 topics, 19946 code samples, ~48 MB. The **Guide** column is the visible h1 band. Measured 2026-11-30 by `build/tmp/make-index.js`, which counts a topic as a chapter plus its subsections and a code sample as a well-formed `<div class="codeWrap"><pre><code>` block.
+159 guides, 16516 topics, 26246 code samples, ~59 MB. The **Guide** column is the visible h1 band. Measured 2026-12-01 by `build/tmp/make-index.js`, which counts a topic as a chapter plus its subsections and a code sample as a well-formed `<div class="codeWrap"><pre><code>` block.
 
 | File | Guide | Chapters | Topics | Code | Size |
 |---|---|---:|---:|---:|---:|
 | `dotnet-vue.html` | .NET Core + Vue | 18 | 68 | 34 | 81 KB |
+| `aamarpay.html` | AamarPay | 20 | 120 | 200 | 361 KB |
 | `actix-web.html` | Actix Web | 5 | 24 | 38 | 39 KB |
 | `adonisjs.html` | AdonisJS | 28 | 168 | 280 | 594 KB |
 | `db-design.html` | Advanced Database System Design | 19 | 135 | 182 | 925 KB |
+| `adyen.html` | Adyen | 20 | 120 | 200 | 359 KB |
 | `ai-engineering.html` | AI Engineering | 18 | 119 | 93 | 213 KB |
 | `ai-models.html` | AI Models | 14 | 74 | 110 | 253 KB |
 | `ai-tools.html` | AI Tools | 28 | 168 | 280 | 573 KB |
@@ -738,10 +740,13 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `api-design.html` | API Design | 13 | 120 | 349 | 612 KB |
 | `aspnet-core.html` | ASP.NET Core 10 | 11 | 63 | 91 | 159 KB |
 | `aspnet-core-advanced.html` | ASP.NET Core 10 — Advanced | 19 | 133 | 263 | 326 KB |
+| `authorize-net.html` | Authorize.Net | 20 | 120 | 200 | 366 KB |
 | `axios.html` | Axios | 12 | 59 | 40 | 91 KB |
 | `axum.html` | Axum | 5 | 24 | 38 | 43 KB |
+| `bkash.html` | bKash | 28 | 168 | 280 | 499 KB |
 | `blazor.html` | Blazor | 20 | 119 | 109 | 239 KB |
 | `bootstrap5.html` | Bootstrap 5 | 13 | 68 | 49 | 108 KB |
+| `braintree.html` | Braintree | 20 | 120 | 200 | 364 KB |
 | `electron-apps.html` | Building Service Apps with Electron | 7 | 40 | 69 | 87 KB |
 | `bun.html` | Bun | 10 | 47 | 56 | 106 KB |
 | `c-programming.html` | C Programming | 12 | 60 | 95 | 444 KB |
@@ -750,6 +755,7 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `cpp-programming.html` | C++ Programming | 9 | 34 | 49 | 241 KB |
 | `capacitor.html` | Capacitor | 17 | 106 | 143 | 208 KB |
 | `chatgpt.html` | ChatGPT | 11 | 45 | 23 | 105 KB |
+| `checkout-com.html` | Checkout.com | 20 | 120 | 200 | 364 KB |
 | `cicd.html` | CI/CD | 18 | 68 | 20 | 76 KB |
 | `claude.html` | Claude | 10 | 52 | 24 | 112 KB |
 | `cpanel.html` | cPanel and WHM | 8 | 56 | 77 | 213 KB |
@@ -768,6 +774,7 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `electron-js.html` | Electron JS | 28 | 168 | 280 | 600 KB |
 | `excel.html` | Excel | 28 | 168 | 280 | 574 KB |
 | `flutter.html` | Flutter | 20 | 175 | 424 | 1497 KB |
+| `flutterwave.html` | Flutterwave | 14 | 84 | 140 | 261 KB |
 | `fontawesome-icons.html` | Font Awesome &amp; Material Icons | 10 | 46 | 67 | 114 KB |
 | `git-github.html` | Git and GitHub | 7 | 49 | 74 | 264 KB |
 | `go-advanced.html` | Go Advanced | 28 | 168 | 280 | 566 KB |
@@ -781,6 +788,7 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `javascript.html` | JavaScript &amp; ES6+ | 14 | 82 | 255 | 474 KB |
 | `jquery.html` | jQuery | 11 | 57 | 36 | 87 KB |
 | `jsp.html` | JSP &amp; Servlets | 13 | 65 | 151 | 313 KB |
+| `klarna.html` | Klarna | 14 | 84 | 140 | 258 KB |
 | `kotlin.html` | Kotlin | 28 | 168 | 280 | 577 KB |
 | `kubernetes.html` | Kubernetes | 28 | 168 | 280 | 574 KB |
 | `laravel-vue.html` | Laravel + Vue | 18 | 67 | 35 | 76 KB |
@@ -795,6 +803,7 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `mongodb.html` | MongoDB | 13 | 76 | 48 | 103 KB |
 | `mysql.html` | MySQL 9 | 8 | 57 | 73 | 270 KB |
 | `n8n.html` | n8n | 12 | 68 | 120 | 232 KB |
+| `nagad.html` | Nagad | 28 | 168 | 280 | 500 KB |
 | `netlify.html` | Netlify | 8 | 57 | 80 | 269 KB |
 | `network-design.html` | Network System Design Guide | 19 | 78 | 27 | 94 KB |
 | `nextjs.html` | Next.js 15 | 6 | 48 | 127 | 176 KB |
@@ -803,40 +812,57 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `nodejs-advanced.html` | Node.js Advanced | 28 | 168 | 280 | 580 KB |
 | `nuxtjs.html` | NuxtJS | 12 | 66 | 45 | 94 KB |
 | `observability.html` | Observability | 28 | 168 | 280 | 583 KB |
+| `offline-payments.html` | Offline Payments | 20 | 120 | 200 | 368 KB |
 | `oracle-sql.html` | Oracle SQL | 14 | 82 | 133 | 255 KB |
+| `payment-integration.html` | Payment Integration | 28 | 168 | 280 | 501 KB |
+| `payments.html` | Payments | 28 | 168 | 280 | 498 KB |
+| `payoneer.html` | Payoneer | 20 | 120 | 200 | 362 KB |
+| `paypal.html` | PayPal | 28 | 168 | 280 | 500 KB |
+| `paystack.html` | Paystack | 14 | 84 | 140 | 259 KB |
 | `php.html` | PHP 8.5 | 15 | 116 | 106 | 456 KB |
 | `php-oop-mysql.html` | PHP OOP and MySQL | 20 | 120 | 93 | 319 KB |
 | `hardware-interfaces.html` | Port API and Hardware Access | 5 | 24 | 54 | 147 KB |
+| `portwallet.html` | PortWallet | 14 | 84 | 140 | 260 KB |
 | `postgresql.html` | PostgreSQL 18 | 14 | 98 | 150 | 509 KB |
 | `package-publishing.html` | Publishing &amp; Deployment | 12 | 119 | 356 | 508 KB |
 | `python.html` | Python 3.14 | 18 | 130 | 228 | 811 KB |
 | `python-advanced.html` | Python Advanced | 28 | 168 | 280 | 576 KB |
 | `r-programming.html` | R Programming | 7 | 39 | 67 | 88 KB |
 | `rabbitmq.html` | RabbitMQ | 28 | 168 | 280 | 590 KB |
+| `razorpay.html` | Razorpay | 20 | 120 | 200 | 362 KB |
 | `react.html` | React 19 | 20 | 144 | 198 | 442 KB |
 | `react-advanced.html` | React Advanced | 28 | 168 | 280 | 608 KB |
 | `react-native.html` | React Native | 8 | 45 | 73 | 194 KB |
 | `redis.html` | Redis | 28 | 168 | 280 | 547 KB |
 | `rocket.html` | Rocket | 5 | 24 | 38 | 38 KB |
+| `rocket-dbbl.html` | Rocket (DBBL) | 20 | 120 | 200 | 365 KB |
 | `rust-programming.html` | Rust | 7 | 37 | 93 | 119 KB |
 | `salvo.html` | Salvo | 5 | 24 | 38 | 38 KB |
 | `servers.html` | Servers | 32 | 135 | 44 | 149 KB |
+| `shurjopay.html` | ShurjoPay | 20 | 120 | 200 | 362 KB |
+| `skrill.html` | Skrill | 14 | 84 | 140 | 258 KB |
 | `architecture.html` | Software Architecture Design Guide | 19 | 77 | 21 | 98 KB |
 | `software-design.html` | Software Design | 10 | 70 | 102 | 344 KB |
 | `software-engineering.html` | Software Engineering — Self-Paced Bachelor’s Guide | 40 | 277 | 579 | 2734 KB |
 | `spring-boot.html` | Spring Boot | 14 | 79 | 133 | 427 KB |
 | `sqlserver.html` | SQL Server 2025 &amp; T-SQL | 15 | 119 | 284 | 920 KB |
+| `square.html` | Square | 20 | 120 | 200 | 360 KB |
+| `sslcommerz.html` | SSLCommerz | 28 | 168 | 280 | 503 KB |
 | `static-dynamic-website-development.html` | Static and Dynamic Website Development | 7 | 39 | 96 | 102 KB |
+| `stripe.html` | Stripe | 28 | 168 | 280 | 499 KB |
 | `svelte.html` | Svelte | 12 | 65 | 47 | 91 KB |
 | `sveltekit.html` | SvelteKit | 12 | 64 | 52 | 86 KB |
 | `system-design.html` | System Design | 14 | 98 | 181 | 656 KB |
 | `system-design-scale.html` | System Design Scale | 28 | 168 | 280 | 589 KB |
+| `tap-mcash.html` | Tap and mCash | 14 | 84 | 140 | 262 KB |
 | `tech-networking.html` | Tech Networking | 21 | 102 | 48 | 177 KB |
 | `terraform.html` | Terraform | 28 | 168 | 280 | 566 KB |
 | `typescript.html` | TypeScript | 13 | 72 | 50 | 96 KB |
 | `ui-ux-graphics.html` | UI / UX Design | 8 | 46 | 91 | 167 KB |
 | `ui-ux.html` | UI/UX Design — Self-Paced Bachelor’s Guide | 30 | 188 | 328 | 1761 KB |
+| `upay.html` | Upay (UCB) | 14 | 84 | 140 | 260 KB |
 | `vercel.html` | Vercel | 7 | 49 | 81 | 218 KB |
+| `verifone-2checkout.html` | Verifone (2Checkout) | 14 | 84 | 140 | 267 KB |
 | `vm.html` | Virtual Machines | 28 | 168 | 280 | 566 KB |
 | `vue-nuxt-capacitor.html` | Vue + Nuxt | 15 | 98 | 154 | 224 KB |
 | `vuejs.html` | Vue 3 | 16 | 112 | 100 | 613 KB |
@@ -849,9 +875,14 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `website-seo.html` | Website SEO | 8 | 41 | 70 | 80 KB |
 | `windows-batch.html` | Windows Batch Scripting | 8 | 40 | 96 | 99 KB |
 | `powershell-scripting.html` | Windows PowerShell Scripting | 8 | 44 | 84 | 118 KB |
-| `wordpress.html` | WordPress | 14 | 97 | 220 | 616 KB |
+| `woocommerce.html` | WooCommerce | 28 | 168 | 280 | 470 KB |
+| `woocommerce-plugin.html` | WooCommerce Extensions | 20 | 120 | 200 | 331 KB |
+| `woocommerce-payments.html` | WooCommerce Gateways | 20 | 120 | 200 | 346 KB |
+| `woocommerce-theme.html` | WooCommerce Themes | 20 | 120 | 200 | 330 KB |
+| `wordpress.html` | WordPress | 14 | 97 | 220 | 617 KB |
 | `wp-plugin.html` | WordPress Plugin Development | 21 | 152 | 204 | 659 KB |
 | `wp-theme.html` | WordPress Theme Development | 20 | 120 | 87 | 246 KB |
+| `worldpay.html` | Worldpay | 14 | 84 | 140 | 259 KB |
 
 
 ## Tech Stack Summary

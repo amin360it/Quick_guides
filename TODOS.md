@@ -12,6 +12,50 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-01 — Payments & Commerce: authored and wired 31 guides (completed 2026-12-01)**
+  - [x] Plan written first to `update_plan_1-12-2026.md`: roster of 31 pages, A/B/C tiers, shared 28-key chapter spine, seven waves and gates.
+  - [x] Pipeline forked from the big-batch generator into `build/newpays/` (`spine.js`, `snippets.js`, `core.data.js`, `bd.data.js`, `global.data.js`, `commerce.data.js`) and `build/tmp/gen-payments.js` with all count, id, entity, description and heading guards; `build/tmp/wire-payments.js` for the shared surfaces.
+  - [x] **Cross-cutting (3):** `payments`, `payment-integration` (tier A, 28/140/280), `offline-payments` (tier B, 20/100/200).
+  - [x] **Bangladesh (9):** `bkash`, `nagad`, `sslcommerz` (A); `rocket-dbbl`, `aamarpay`, `shurjopay` (B); `upay`, `portwallet`, `tap-mcash` (C).
+  - [x] **Global (15):** `stripe`, `paypal` (A); `payoneer`, `adyen`, `square`, `braintree`, `authorize-net`, `checkout-com`, `razorpay` (B); `verifone-2checkout`, `skrill`, `worldpay`, `paystack`, `flutterwave`, `klarna` (C).
+  - [x] **Commerce (4):** `woocommerce` (A); `woocommerce-theme`, `woocommerce-plugin`, `woocommerce-payments` (B). Each payment-provider page follows the same chapter spine so tiers differ only in how many keys they cover; `docs` is always last.
+  - [x] **Per-guide tasks, each verified on its own before the next:**
+    - [x] `payments.html` - A, 28 ch / 168 topics / 280 samples
+    - [x] `payment-integration.html` - A, 28 / 168 / 280
+    - [x] `offline-payments.html` - B, 20 / 120 / 200
+    - [x] `bkash.html` - A, 28 / 168 / 280
+    - [x] `nagad.html` - A, 28 / 168 / 280
+    - [x] `rocket-dbbl.html` - B, 20 / 120 / 200
+    - [x] `upay.html` - C, 14 / 84 / 140
+    - [x] `sslcommerz.html` - A, 28 / 168 / 280
+    - [x] `aamarpay.html` - B, 20 / 120 / 200
+    - [x] `shurjopay.html` - B, 20 / 120 / 200
+    - [x] `portwallet.html` - C, 14 / 84 / 140
+    - [x] `tap-mcash.html` - C, 14 / 84 / 140
+    - [x] `stripe.html` - A, 28 / 168 / 280
+    - [x] `paypal.html` - A, 28 / 168 / 280
+    - [x] `payoneer.html` - B, 20 / 120 / 200
+    - [x] `adyen.html` - B, 20 / 120 / 200
+    - [x] `square.html` - B, 20 / 120 / 200
+    - [x] `braintree.html` - B, 20 / 120 / 200
+    - [x] `authorize-net.html` - B, 20 / 120 / 200
+    - [x] `checkout-com.html` - B, 20 / 120 / 200
+    - [x] `razorpay.html` - B, 20 / 120 / 200
+    - [x] `verifone-2checkout.html` - C, 14 / 84 / 140
+    - [x] `skrill.html` - C, 14 / 84 / 140
+    - [x] `worldpay.html` - C, 14 / 84 / 140
+    - [x] `paystack.html` - C, 14 / 84 / 140
+    - [x] `flutterwave.html` - C, 14 / 84 / 140
+    - [x] `klarna.html` - C, 14 / 84 / 140
+    - [x] `woocommerce.html` - A, 28 / 168 / 280
+    - [x] `woocommerce-theme.html` - B, 20 / 120 / 200
+    - [x] `woocommerce-plugin.html` - B, 20 / 120 / 200
+    - [x] `woocommerce-payments.html` - B, 20 / 120 / 200
+  - [x] `build/tmp/signoff-payments.js` re-audits all 31 in one pass (tier counts, band, sidebar, Contents, title/description uniqueness and every shared surface): 31/31 pass, 630 chapters / 3,780 topics / 6,300 samples.
+  - [x] Wired all surfaces: new `payments` group in `GUIDES_CATALOG` plus 31 guide icons and the `payments` category icon, `#cat-payments` band and 31 cards on `index.html`, chip counts recomputed from rendered cards (159 total, 31 payments), `topics.html` rebuilt (159 guides / 16,516 topics), `sitemap.xml` at 161 URLs, `searchindex.json` at 159 guides, `manifest.json`, `AGENTS.md` file index.
+  - [x] Cross-links added so WooCommerce is reachable from both categories: the WordPress band on `index.html`, the `wordpress.html`, `wp-theme.html` and `wp-plugin.html` band notes, and the retired "Not covered" line in `wp-plugin.html`. The Rust `rocket.html` now points at `rocket-dbbl.html` to disambiguate the name clash.
+  - [x] Full gate clean: `run-all-guides.js` 159/159 OK, 44,443 links with 0 broken, 26,246 code blocks with 0 raw-tag or error double-escape defects, 0 band mismatches, 0 ch-toc/sidebar/quote/a11y defects, `check-seo` 163 pages / 0 problems, 20 mode palettes intact, `node --check` clean on `assets/shell.js`. Library totals: 159 guides, 2,777 chapters + 13,739 subsections = 16,516 topics, 26,246 code samples.
+
 - [x] **2026-11-30 — Autopilot: authored and wired 29 full-depth companion guides (completed 2026-11-30)**
   - [x] Recorded the three nested batch tasks before editing; snapshot in `build/bak/guides-batch-20261130/` (shared assets, hubs, SEO files, `AGENTS.md` and `TODOS.md`).
   - [x] **Batch A (10):** `docker`, `vm`, `redis`, `memcached`, `kafka`, `rabbitmq`, `elasticsearch`, `kubernetes`, `terraform`, `nginx-haproxy`.
