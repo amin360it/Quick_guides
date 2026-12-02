@@ -281,10 +281,14 @@ const ARCH = {
 
 // --- code emitters -------------------------------------------------------
 function q(v) { return JSON.stringify(v); }
-function authLine(p) { return (p.authHeader || 'Authorization') + ': ' + p.auth; }
+function authLine(p) {
+  if (p.omitAuth || !p.auth || p.auth === 'N/A') return '';
+  return (p.authHeader || 'Authorization') + ': ' + p.auth;
+}
 function curl(p, method, url, body, extra) {
+  const a = authLine(p);
   let s = 'curl -X ' + method + ' "' + url + '" \\\n';
-  s += '  -H "' + authLine(p) + '" \\\n';
+  if (a) s += '  -H "' + a + '" \\\n';
   s += '  -H "Content-Type: application/json" \\\n';
   if (extra) s += '  -H "' + extra + '" \\\n';
   if (body) s += "  -d '" + body + "'";
@@ -481,4 +485,4 @@ function codeFor(tag, concept, variant, p) {
   }
 }
 
-module.exports = { ARCH, codeFor };
+module.exports = { ARCH, codeFor: require('./code').codeFor };

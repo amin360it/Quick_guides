@@ -5,7 +5,8 @@ system, plus WooCommerce store/theme/plugin/payments coverage.
 
 **Baseline:** 128 guides, 130 pages, 12,736 topics, 19,946 code samples, ~48 MB.
 **Cutoff for every "current release" claim:** 2026-12-01.
-**Program status:** complete - all 31 pages authored, wired, signed off.
+**Program status:** complete - all 31 pages authored, wired, signed off, and
+code-sample accuracy audited on 2026-12-02.
 
 ---
 
@@ -24,7 +25,7 @@ system, plus WooCommerce store/theme/plugin/payments coverage.
 | Index cards | 128 | 159 |
 | Sitemap URLs | 130 | 161 |
 | Search-index guides | 128 | 159 |
-| Approx. size | 48 MB | 59.1 MB |
+| Approx. size | 48 MB | 59.2 MB |
 
 The 31 new guides contribute **630 chapters, 3,780 topics and 6,300 code
 samples**. Tiers: 8 x A, 14 x B, 9 x C.
@@ -269,37 +270,37 @@ surfaces.
 
 | # | Guide | Tier | Chapters | Topics | Code | Size | Sign-off |
 |---|---|---|---:|---:|---:|---:|---|
-| 1 | `payments.html` | A | 28 | 168 | 280 | 498 KB | verified |
-| 2 | `payment-integration.html` | A | 28 | 168 | 280 | 501 KB | verified |
-| 3 | `offline-payments.html` | B | 20 | 120 | 200 | 368 KB | verified |
-| 4 | `bkash.html` | A | 28 | 168 | 280 | 499 KB | verified |
-| 5 | `nagad.html` | A | 28 | 168 | 280 | 500 KB | verified |
-| 6 | `rocket-dbbl.html` | B | 20 | 120 | 200 | 365 KB | verified |
-| 7 | `upay.html` | C | 14 | 84 | 140 | 260 KB | verified |
-| 8 | `sslcommerz.html` | A | 28 | 168 | 280 | 503 KB | verified |
-| 9 | `aamarpay.html` | B | 20 | 120 | 200 | 361 KB | verified |
-| 10 | `shurjopay.html` | B | 20 | 120 | 200 | 362 KB | verified |
-| 11 | `portwallet.html` | C | 14 | 84 | 140 | 260 KB | verified |
-| 12 | `tap-mcash.html` | C | 14 | 84 | 140 | 262 KB | verified |
-| 13 | `stripe.html` | A | 28 | 168 | 280 | 499 KB | verified |
-| 14 | `paypal.html` | A | 28 | 168 | 280 | 499 KB | verified |
-| 15 | `payoneer.html` | B | 20 | 120 | 200 | 362 KB | verified |
-| 16 | `adyen.html` | B | 20 | 120 | 200 | 359 KB | verified |
-| 17 | `square.html` | B | 20 | 120 | 200 | 360 KB | verified |
-| 18 | `braintree.html` | B | 20 | 120 | 200 | 364 KB | verified |
-| 19 | `authorize-net.html` | B | 20 | 120 | 200 | 366 KB | verified |
-| 20 | `checkout-com.html` | B | 20 | 120 | 200 | 364 KB | verified |
-| 21 | `razorpay.html` | B | 20 | 120 | 200 | 362 KB | verified |
-| 22 | `verifone-2checkout.html` | C | 14 | 84 | 140 | 267 KB | verified |
-| 23 | `skrill.html` | C | 14 | 84 | 140 | 258 KB | verified |
-| 24 | `worldpay.html` | C | 14 | 84 | 140 | 259 KB | verified |
-| 25 | `paystack.html` | C | 14 | 84 | 140 | 259 KB | verified |
-| 26 | `flutterwave.html` | C | 14 | 84 | 140 | 261 KB | verified |
-| 27 | `klarna.html` | C | 14 | 84 | 140 | 258 KB | verified |
-| 28 | `woocommerce.html` | A | 28 | 168 | 280 | 470 KB | verified |
-| 29 | `woocommerce-theme.html` | B | 20 | 120 | 200 | 330 KB | verified |
-| 30 | `woocommerce-plugin.html` | B | 20 | 120 | 200 | 331 KB | verified |
-| 31 | `woocommerce-payments.html` | B | 20 | 120 | 200 | 346 KB | verified |
+| 1 | `payments.html` | A | 28 | 168 | 280 | 504 KB | verified |
+| 2 | `payment-integration.html` | A | 28 | 168 | 280 | 508 KB | verified |
+| 3 | `offline-payments.html` | B | 20 | 120 | 200 | 367 KB | verified |
+| 4 | `bkash.html` | A | 28 | 168 | 280 | 506 KB | verified |
+| 5 | `nagad.html` | A | 28 | 168 | 280 | 505 KB | verified |
+| 6 | `rocket-dbbl.html` | B | 20 | 120 | 200 | 370 KB | verified |
+| 7 | `upay.html` | C | 14 | 84 | 140 | 263 KB | verified |
+| 8 | `sslcommerz.html` | A | 28 | 168 | 280 | 511 KB | verified |
+| 9 | `aamarpay.html` | B | 20 | 120 | 200 | 368 KB | verified |
+| 10 | `shurjopay.html` | B | 20 | 120 | 200 | 368 KB | verified |
+| 11 | `portwallet.html` | C | 14 | 84 | 140 | 263 KB | verified |
+| 12 | `tap-mcash.html` | C | 14 | 84 | 140 | 264 KB | verified |
+| 13 | `stripe.html` | A | 28 | 168 | 280 | 506 KB | verified |
+| 14 | `paypal.html` | A | 28 | 168 | 280 | 506 KB | verified |
+| 15 | `payoneer.html` | B | 20 | 120 | 200 | 366 KB | verified |
+| 16 | `adyen.html` | B | 20 | 120 | 200 | 364 KB | verified |
+| 17 | `square.html` | B | 20 | 120 | 200 | 365 KB | verified |
+| 18 | `braintree.html` | B | 20 | 120 | 200 | 367 KB | verified |
+| 19 | `authorize-net.html` | B | 20 | 120 | 200 | 371 KB | verified |
+| 20 | `checkout-com.html` | B | 20 | 120 | 200 | 369 KB | verified |
+| 21 | `razorpay.html` | B | 20 | 120 | 200 | 366 KB | verified |
+| 22 | `verifone-2checkout.html` | C | 14 | 84 | 140 | 269 KB | verified |
+| 23 | `skrill.html` | C | 14 | 84 | 140 | 261 KB | verified |
+| 24 | `worldpay.html` | C | 14 | 84 | 140 | 261 KB | verified |
+| 25 | `paystack.html` | C | 14 | 84 | 140 | 261 KB | verified |
+| 26 | `flutterwave.html` | C | 14 | 84 | 140 | 263 KB | verified |
+| 27 | `klarna.html` | C | 14 | 84 | 140 | 260 KB | verified |
+| 28 | `woocommerce.html` | A | 28 | 168 | 280 | 468 KB | verified |
+| 29 | `woocommerce-theme.html` | B | 20 | 120 | 200 | 332 KB | verified |
+| 30 | `woocommerce-plugin.html` | B | 20 | 120 | 200 | 330 KB | verified |
+| 31 | `woocommerce-payments.html` | B | 20 | 120 | 200 | 340 KB | verified |
 
 ---
 
@@ -316,14 +317,46 @@ surfaces.
 | 2026-12-01 | 6 | 4 WooCommerce guides generated and verified |
 | 2026-12-01 | 7 | wired all 31: shell catalog, icons, index band + chips, WordPress cross-links, topics, sitemap (161 URLs), search index, `AGENTS.md` |
 | 2026-12-01 | sign-off | 31/31 per-guide audit pass; full library re-gate clean (159/159 guides, 44,443 links, 0 defects) |
+| 2026-12-02 | accuracy audit | all 6,300 samples regenerated from lens-aware provider facts; 0 repeated samples per chapter, 1,726 normalised families; full library recheck clean |
 
 ---
 
-## 10. Closure
+## 10. Code-sample accuracy audit (2026-12-02)
+
+The first sign-off proved structure, not provider accuracy. A second pass audited
+all 6,300 samples in the 31 generated guides for factual endpoint/body errors,
+placeholders and irrelevant repetition.
+
+| Problem class | Repair |
+|---|---|
+| Generic OAuth token calls | bKash now uses `POST /tokenized/checkout/token/grant` with `username`/`password` headers, `app_key`/`app_secret` body and `X-App-Key` on create; other providers keep their own auth contract. |
+| Placeholders in runnable paths | Removed `{account}`, `{merchant_id}`, `{id}` and similar unfilled tokens from emitted samples. |
+| Wrong capture and amount bodies | Stripe subscriptions, Adyen/Square/Braintree capture flags, Authorize.Net amount/root paths and PayPal capture paths now match the provider contract. |
+| Invented capabilities | Mandate, payout and dispute samples fall back to local state/evidence when the provider profile has no such object; Braintree and Skrill webhooks use their real form-field signature models. |
+| Irrelevant repetition | Added a lens-aware emitter (`build/newpays/code.js`) so every chapter's five sections get distinct contract, implementation, load, diagnosis and production samples. WooCommerce samples now use real `WC_Product_Attribute` objects and a working cart price override. |
+
+Verification:
+
+| Metric | Before | After |
+|---|---:|---:|
+| Chapters repeating a sample | 630 / 630 | 0 / 630 |
+| Normalised distinct families | 304 | 1,726 |
+| Exact distinct blocks | 377 | 1,759 |
+| Pseudo-code samples | 1,580 | 197 |
+
+`build/tmp/test-code-emitter.js` exercises all 31 guides / 630 chapters / 6,300
+samples without writing files: 0 duplicate samples inside a chapter, 0
+placeholder/empty/undefined problems. Tier counts are unchanged at
+28/140/280, 20/100/200 and 14/70/140.
+
+---
+
+## 11. Closure
 
 All 31 planned pages exist, carry their tier's exact chapter/topic/sample counts,
 are listed on the index under **Payments & Commerce**, and are reachable from the
 WordPress category as well. Shared surfaces and derived files are regenerated,
 not hand-typed. No live payment calls were made; provider hosts and sample
-payloads are sandbox-documented and version-dated to 2026-12-01. Nothing was
-pushed.
+payloads are sandbox-documented and version-dated to 2026-12-01. A post-sign-off
+accuracy audit on 2026-12-02 regenerated all 6,300 samples without changing any
+tier count. Nothing was pushed.

@@ -12,6 +12,14 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-02 - Payments & Commerce code-sample accuracy audit (completed 2026-12-02)**
+  - [x] Audited all 6,300 samples in the 31 Payments & Commerce guides for provider accuracy, placeholders and irrelevant repetition; tier counts stayed exact at 28/140/280, 20/100/200 and 14/70/140.
+  - [x] Corrected provider facts: bKash token grant/create headers and body, Authorize.Net root paths and amounts, Stripe subscription body, Adyen/Square/Braintree capture flags and XML, PayPal and Checkout.com capture/session paths, and Payoneer payout cancellation.
+  - [x] Removed unfilled `{account}`, `{merchant_id}` and `{id}` path tokens; removed invented mandate, payout and dispute calls where the provider profile has no such object; Braintree and Skrill webhooks now use their real form-field signature models instead of fake signature headers.
+  - [x] Replaced generic OAuth samples with provider-specific auth contracts and rebuilt WooCommerce examples around real `WC_Product_Attribute` objects and a functional cart price override; `woocommerce-theme.html` and `woocommerce-plugin.html` no longer repeat checkout/secrets-manager samples from unrelated guides.
+  - [x] Added `build/newpays/code.js`, a lens-aware emitter for contract, implementation, load, diagnosis and production samples; `build/tmp/test-code-emitter.js` exercises 31 guides / 630 chapters / 6,300 samples with zero duplicate samples inside a chapter and zero placeholder/empty/undefined problems. Distinct families rose from 304 to 1,726, exact distinct blocks from 377 to 1,759, and pseudo-code samples fell from 1,580 to 197.
+  - [x] Regenerated all 31 guides and refreshed the file index; full library gates clean: 159/159 guides, 44,443 links with 0 broken, 26,246 code blocks with 0 raw-tag or error double-escape defects, 0 band mismatches, 163 SEO pages with 0 problems, 31/31 per-guide sign-off, and independent `recheck-all.js` clean after commit.
+
 - [x] **2026-12-01 — Payments & Commerce: authored and wired 31 guides (completed 2026-12-01)**
   - [x] Plan written first to `update_plan_1-12-2026.md`: roster of 31 pages, A/B/C tiers, shared 28-key chapter spine, seven waves and gates.
   - [x] Pipeline forked from the big-batch generator into `build/newpays/` (`spine.js`, `snippets.js`, `core.data.js`, `bd.data.js`, `global.data.js`, `commerce.data.js`) and `build/tmp/gen-payments.js` with all count, id, entity, description and heading guards; `build/tmp/wire-payments.js` for the shared surfaces.

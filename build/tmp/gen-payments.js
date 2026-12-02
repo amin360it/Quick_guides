@@ -107,6 +107,7 @@ function topicProse(g, concept, lens, idx) {
 }
 
 function buildGuide(g) {
+  const profile = Object.assign({ key: g.key, subject: g.subject }, g.profile || {});
   const chapters = [];
   for (let ci = 0; ci < g.concepts.length; ci++) {
     const raw = g.concepts[ci];
@@ -121,11 +122,11 @@ function buildGuide(g) {
         { id: base + '-model', title: cap(concept.text) + ': the contract', prose: prose.model },
         {
           id: base + '-setup', title: cap(concept.text) + ': a working example',
-          prose: prose.setup, code: codeEsc(codeFor(concept.tag, concept.text, 'setup', g.profile || {})),
+          prose: prose.setup, code: codeEsc(codeFor(concept.tag, concept.text, 'setup', profile, ti)),
         },
         {
           id: base + '-failure', title: cap(concept.text) + ': diagnosis',
-          prose: prose.failure, code: codeEsc(codeFor(concept.tag, concept.text, 'failure', g.profile || {})),
+          prose: prose.failure, code: codeEsc(codeFor(concept.tag, concept.text, 'failure', profile, ti)),
           callout: ti === 0 ? CALLOUTS[ci % CALLOUTS.length] : undefined,
         },
       ];
@@ -323,7 +324,8 @@ if (write) {
   fs.mkdirSync(bak, { recursive: true });
   for (const out of outputs) {
     const target = path.join(root, out.file);
-    if (fs.existsSync(target)) fs.writeFileSync(path.join(bak, out.file + '.prev'), fs.readFileSync(target));
+    const prev = path.join(bak, out.file + '.prev');
+    if (fs.existsSync(target) && !fs.existsSync(prev)) fs.writeFileSync(prev, fs.readFileSync(target));
     fs.writeFileSync(target, out.html);
     console.log('wrote ' + out.file + ' (' + Buffer.byteLength(out.html) + ' bytes)');
   }
