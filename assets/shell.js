@@ -262,7 +262,7 @@ var GUIDES_CATALOG = [
     ['digital-marketing.html', 'Digital Marketing'],
     ['website-design.html', 'Website Design'],
     ['website-development.html', 'Website Development'],
-    ['static-dynamic-website-development.html', 'Static and Dynamic Website Development']
+    ['static-dynamic-website-development.html', 'Static & Dynamic Sites']
   ] },
   { id: 'foundations', name: 'Foundations', guides: [
     ['software-engineering.html', 'Software Engineering'],
@@ -272,9 +272,6 @@ var GUIDES_CATALOG = [
   { id: 'languages', name: 'Languages', guides: [
     ['javascript.html', 'JavaScript & ES6+'],
     ['typescript.html', 'TypeScript'],
-    ['nodejs.html', 'Node.js'],
-    ['bun.html', 'Bun'],
-    ['java.html', 'Java'],
     ['csharp.html', 'C# 14 & .NET 10'],
     ['python.html', 'Python 3.14'],
     ['php.html', 'PHP 8.5'],
@@ -287,46 +284,50 @@ var GUIDES_CATALOG = [
     ['windows-batch.html', 'Windows Batch Scripting'],
     ['linux-shell.html', 'Linux Bash and Shell Scripting'],
     ['hardware-interfaces.html', 'Port API and Hardware Access'],
-    ['powershell-scripting.html', 'Windows PowerShell Scripting']    ['python-advanced.html', 'Python Advanced'],
+    ['powershell-scripting.html', 'Windows PowerShell Scripting'],
+    ['nodejs.html', 'Node.js'],
+    ['bun.html', 'Bun'],
+    ['java.html', 'Java'],
+    ['python-advanced.html', 'Python Advanced'],
     ['kotlin.html', 'Kotlin'],
-    ['go-advanced.html', 'Go Advanced'],
-
+    ['go-advanced.html', 'Go Advanced']
   ] },
   { id: 'frontend', name: 'Frontend', guides: [
     ['html.html', 'HTML5'],
     ['css.html', 'CSS3'],
     ['bootstrap5.html', 'Bootstrap 5'],
-    ['fontawesome-icons.html', 'Font Awesome & Material Icons'],
     ['jquery.html', 'jQuery'],
     ['axios.html', 'Axios'],
     ['alpinejs.html', 'Alpine.js'],
     ['react.html', 'React 19'],
-    ['ui-ux-graphics.html', 'UI / UX Design']
+    ['ui-ux-graphics.html', 'UI / UX Design'],
+    ['fontawesome-icons.html', 'Font Awesome & Material Icons']
   ] },
   { id: 'frameworks', name: 'Frameworks', guides: [
-    ['spring-boot.html', 'Spring Boot'],
-    ['jsp.html', 'JSP & Servlets'],
     ['laravel.html', 'Laravel 13'],
     ['laravel-blade.html', 'Laravel Blade'],
     ['aspnet-core.html', 'ASP.NET Core 10'],
-    ['aspnet-core-advanced.html', 'ASP.NET Core 10 - Advanced'],
+    ['aspnet-core-advanced.html', 'ASP.NET Core 10 — Advanced'],
     ['winforms-wpf.html', 'C# .NET 10 Desktop'],
     ['dotnet-vue.html', '.NET Core + Vue'],
     ['laravel-vue.html', 'Laravel + Vue'],
     ['leaf-mvc.html', 'LEAF PHP MVC'],
     ['blazor.html', 'Blazor'],
-    ['laravel13-advanced.html', 'Laravel 13 - Advanced Architecture'],
+    ['laravel13-advanced.html', 'Laravel 13 — Advanced Architecture'],
     ['nuxtjs.html', 'NuxtJS'],
     ['vuejs.html', 'Vue 3 Framework'],
     ['svelte.html', 'Svelte'],
     ['sveltekit.html', 'SvelteKit'],
     ['nextjs.html', 'Next.js 15'],
     ['electron-apps.html', 'Building Service Apps with Electron'],
+    ['spring-boot.html', 'Spring Boot'],
+    ['jsp.html', 'JSP & Servlets'],
     ['actix-web.html', 'Actix Web'],
     ['axum.html', 'Axum'],
     ['rocket.html', 'Rocket'],
     ['salvo.html', 'Salvo'],
-    ['warp.html', 'Warp']    ['django.html', 'Django'],
+    ['warp.html', 'Warp'],
+    ['django.html', 'Django'],
     ['go-frameworks.html', 'Go Frameworks'],
     ['angularjs.html', 'AngularJS'],
     ['angular.html', 'Angular'],
@@ -335,8 +336,7 @@ var GUIDES_CATALOG = [
     ['electron-js.html', 'Electron JS'],
     ['ejs.html', 'EJS'],
     ['ejs-express.html', 'EJS + Express'],
-    ['adonisjs.html', 'AdonisJS'],
-
+    ['adonisjs.html', 'AdonisJS']
   ] },
   { id: 'mobile', name: 'Mobile & Cross-Platform', guides: [
     ['dart.html', 'Dart'],
@@ -346,14 +346,13 @@ var GUIDES_CATALOG = [
     ['vue-nuxt-capacitor.html', 'Vue / Nuxt + Capacitor']
   ] },
   { id: 'architecture', name: 'Architecture & Design', guides: [
-    ['microservices.html', 'Microservices'],
     ['system-design.html', 'System Design'],
     ['software-design.html', 'Software Design'],
-    ['architecture.html', 'Software Architecture']    ['system-design-scale.html', 'System Design Scale'],
-
+    ['architecture.html', 'Software Architecture'],
+    ['microservices.html', 'Microservices'],
+    ['system-design-scale.html', 'System Design Scale']
   ] },
   { id: 'data', name: 'Data & Delivery', guides: [
-    ['oracle-sql.html', 'Oracle SQL'],
     ['postgresql.html', 'PostgreSQL 18'],
     ['mysql.html', 'MySQL 9'],
     ['cicd.html', 'CI/CD Pipelines'],
@@ -361,17 +360,17 @@ var GUIDES_CATALOG = [
     ['sqlserver.html', 'SQL Server 2025 & T-SQL'],
     ['db-design.html', 'Database System Design'],
     ['mongodb.html', 'MongoDB'],
-    ['api-design.html', 'API Design']    ['redis.html', 'Redis'],
+    ['api-design.html', 'API Design'],
+    ['oracle-sql.html', 'Oracle SQL'],
+    ['redis.html', 'Redis'],
     ['memcached.html', 'Memcached'],
     ['kafka.html', 'Apache Kafka'],
     ['rabbitmq.html', 'RabbitMQ'],
     ['elasticsearch.html', 'Elasticsearch'],
     ['excel.html', 'Excel'],
-    ['database-design-relational.html', 'Database Design Relational'],
-
+    ['database-design-relational.html', 'Database Design Relational']
   ] },
   { id: 'devops', name: 'DevOps & Hosting', guides: [
-    ['docker-compose.html', 'Docker Compose'],
     ['git-github.html', 'Git & GitHub'],
     ['vercel.html', 'Vercel'],
     ['netlify.html', 'Netlify'],
@@ -381,20 +380,21 @@ var GUIDES_CATALOG = [
     ['tech-networking.html', 'Tech Networking'],
     ['servers.html', 'Servers & Roles'],
     ['domains-hosting.html', 'Domains & Hosting'],
-    ['package-publishing.html', 'Publishing & Deployment']    ['docker.html', 'Docker'],
+    ['package-publishing.html', 'Publishing & Deployment'],
+    ['docker-compose.html', 'Docker Compose'],
+    ['docker.html', 'Docker'],
     ['vm.html', 'Virtual Machines'],
     ['kubernetes.html', 'Kubernetes'],
     ['terraform.html', 'Terraform'],
     ['nginx-haproxy.html', 'Nginx and HAProxy'],
     ['observability.html', 'Observability'],
-    ['identity-security.html', 'Identity and Secrets'],
-
+    ['identity-security.html', 'Identity and Secrets']
   ] },
   { id: 'wordpress', name: 'WordPress', guides: [
     ['wordpress.html', 'WordPress'],
     ['wp-theme.html', 'WordPress Theme Development'],
     ['wp-plugin.html', 'WordPress Plugin Development'],
-    ['woocommerce.html', 'WooCommerce'],
+    ['woocommerce.html', 'WooCommerce Store Development'],
     ['woocommerce-theme.html', 'WooCommerce Themes'],
     ['woocommerce-plugin.html', 'WooCommerce Extensions'],
     ['woocommerce-payments.html', 'WooCommerce Gateways']
@@ -429,27 +429,31 @@ var GUIDES_CATALOG = [
     ['klarna.html', 'Klarna']
   ] },
   { id: 'ai', name: 'AI & ML', guides: [
-    ['ai-models.html', 'AI Models'],
     ['ai-engineering.html', 'AI Engineering'],
+    ['n8n.html', 'n8n Automation'],
     ['chatgpt.html', 'ChatGPT'],
-    ['claude.html', 'Claude'],
     ['midjourney.html', 'Midjourney'],
-    ['n8n.html', 'n8n Automation']    ['ai-tools.html', 'AI Tools'],
-
+    ['claude.html', 'Claude'],
+    ['ai-models.html', 'AI Models'],
+    ['ai-tools.html', 'AI Tools']
   ] }
 ];
 
 (function () {
   var nav = document.getElementById('topnav');
-  if (!nav || nav.querySelector('.tn-item')) return;
-
-  // A hub page may still carry the older single-panel markup. The tree below
-  // replaces it so every page renders the same control.
+  if (!nav) return;
+  var header = document.querySelector('header.top');
+  var spacer = header && header.querySelector('.spacer');
+  // Put the menu immediately after the lockup, before the spacer, on every
+  // page. The spacer then pushes the right-hand controls over.
+  if (header && spacer && spacer.parentNode === header) header.insertBefore(nav, spacer);
   nav.innerHTML = '';
 
   var NS = 'http://www.w3.org/2000/svg';
+  var currentFile = (location.pathname.split('/').pop() || '');
+
   var item = document.createElement('div');
-  item.className = 'tn-item';
+  item.className = 'tn-item tn-mega';
 
   var btn = document.createElement('button');
   btn.type = 'button';
@@ -458,6 +462,7 @@ var GUIDES_CATALOG = [
   btn.setAttribute('aria-haspopup', 'true');
   btn.setAttribute('aria-expanded', 'false');
   btn.textContent = 'Guides';
+
   var caret = document.createElementNS(NS, 'svg');
   caret.setAttribute('class', 'tn-caret');
   caret.setAttribute('viewBox', '0 0 24 24');
@@ -467,14 +472,14 @@ var GUIDES_CATALOG = [
   caret.setAttribute('stroke-linecap', 'round');
   caret.setAttribute('stroke-linejoin', 'round');
   caret.setAttribute('aria-hidden', 'true');
-  var p = document.createElementNS(NS, 'path');
-  p.setAttribute('d', 'm9 5 7 7-7 7');
-  caret.appendChild(p);
+  var cp = document.createElementNS(NS, 'path');
+  cp.setAttribute('d', 'm9 5 7 7-7 7');
+  caret.appendChild(cp);
   btn.appendChild(caret);
   item.appendChild(btn);
 
   var menu = document.createElement('div');
-  menu.className = 'tn-menu';
+  menu.className = 'tn-menu tn-mega-panel';
   menu.setAttribute('role', 'group');
   menu.setAttribute('aria-label', 'All guides');
 
@@ -489,15 +494,17 @@ var GUIDES_CATALOG = [
   menu.appendChild(filterBox);
 
   var scroll = document.createElement('div');
-  scroll.className = 'tn-scroll';
-  var links = [];
-  var currentFile = (location.pathname.split('/').pop() || '') ;
+  scroll.className = 'tn-scroll tn-mega-cols';
+  var cols = [];
   for (var g = 0; g < GUIDES_CATALOG.length; g++) {
     var group = GUIDES_CATALOG[g];
+    var col = document.createElement('div');
+    col.className = 'tn-col';
     var head = document.createElement('div');
-    head.className = 'tn-cat-h';
+    head.className = 'tn-col-h';
     head.textContent = group.name;
-    scroll.appendChild(head);
+    col.appendChild(head);
+    var colLinks = [];
     for (var k = 0; k < group.guides.length; k++) {
       var gd = group.guides[k];
       var a = document.createElement('a');
@@ -507,9 +514,11 @@ var GUIDES_CATALOG = [
       a.setAttribute('data-cat', group.id);
       a.textContent = gd[1];
       if (gd[0] === currentFile) a.className += ' cur';
-      scroll.appendChild(a);
-      links.push(a);
+      col.appendChild(a);
+      colLinks.push(a);
     }
+    scroll.appendChild(col);
+    cols.push({ el: col, links: colLinks });
   }
   menu.appendChild(scroll);
 
@@ -522,58 +531,169 @@ var GUIDES_CATALOG = [
   item.appendChild(menu);
   nav.appendChild(item);
 
-  function setOpen(open, focusInput) {
+  function setOpen(open) {
     item.classList.toggle('open', open);
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open && focusInput && input) { try { input.focus(); } catch (e) {} }
   }
 
   btn.addEventListener('click', function (e) {
     e.stopPropagation();
-    setOpen(!item.classList.contains('open'), !item.classList.contains('open'));
+    setOpen(!item.classList.contains('open'));
   });
 
-  // Desktop hover opens the menu; leaving it closes unless focus is inside.
+  var hoverMq = window.matchMedia ? window.matchMedia('(hover:hover) and (pointer:fine)') : null;
+  function canHover() { return hoverMq ? hoverMq.matches : false; }
+  var timer = null;
   item.addEventListener('mouseenter', function () {
-    if (window.matchMedia && window.matchMedia('(hover: hover)').matches) setOpen(true, false);
+    if (!canHover()) return;
+    clearTimeout(timer);
+    setOpen(true);
   });
   item.addEventListener('mouseleave', function () {
-    if (!document.activeElement || !item.contains(document.activeElement)) setOpen(false, false);
+    if (!canHover()) return;
+    if (document.activeElement && item.contains(document.activeElement)) return;
+    timer = setTimeout(function () { setOpen(false); }, 180);
   });
 
   document.addEventListener('click', function (e) {
     if (!item.classList.contains('open')) return;
     if (item.contains(e.target)) return;
-    setOpen(false, false);
+    setOpen(false);
   });
-
   document.addEventListener('keydown', function (e) {
-    if (!item.classList.contains('open')) return;
-    if (e.key === 'Escape') { setOpen(false, false); btn.focus(); }
+    if (e.key === 'Escape' && item.classList.contains('open')) {
+      setOpen(false);
+      btn.focus();
+    }
+  });
+  // tabbing out of the panel closes it, so it cannot be left open behind the
+  // next header control
+  item.addEventListener('focusout', function (e) {
+    if (!item.contains(e.relatedTarget)) setOpen(false);
   });
 
   input.addEventListener('input', function () {
     var q = input.value.trim().toLowerCase();
-    for (var i = 0; i < links.length; i++) links[i].style.display = '';
-    var kids = scroll.children;
-    for (var k2 = 0; k2 < kids.length; k2++) {
-      if (kids[k2].classList.contains('tn-cat-h')) kids[k2].style.display = '';
-    }
-    if (!q) return;
-    for (var j = 0; j < links.length; j++) {
-      links[j].style.display = (links[j].textContent.toLowerCase().indexOf(q) !== -1) ? '' : 'none';
-    }
-    // hide a category header when none of its links are visible
-    for (var hh = 0; hh < kids.length; hh++) {
-      if (!kids[hh].classList.contains('tn-cat-h')) continue;
-      var any = false;
-      for (var ss = hh + 1; ss < kids.length; ss++) {
-        var sib = kids[ss];
-        if (sib.classList.contains('tn-cat-h')) break;
-        if (sib.style.display !== 'none') { any = true; break; }
+    for (var i = 0; i < cols.length; i++) {
+      var shown = 0;
+      for (var j = 0; j < cols[i].links.length; j++) {
+        var show = !q || cols[i].links[j].textContent.toLowerCase().indexOf(q) !== -1;
+        cols[i].links[j].style.display = show ? '' : 'none';
+        if (show) shown++;
       }
-      if (!any) kids[hh].style.display = 'none';
+      cols[i].el.style.display = shown ? '' : 'none';
     }
+  });
+
+  // a link inside the panel closes it before the page changes, so the sheet
+  // never stays open over the destination
+  menu.addEventListener('click', function (e) {
+    if (e.target.closest('a')) setOpen(false);
+  });
+
+  // -------------------------------------------------------------------------
+  // Mobile: right-side off-canvas with the same categories and guide links
+  // -------------------------------------------------------------------------
+  var offBtn = document.getElementById('navBtn');
+  if (!offBtn) {
+    offBtn = document.createElement('button');
+    offBtn.id = 'navBtn';
+    offBtn.className = 'btn nav-btn';
+    offBtn.type = 'button';
+    offBtn.setAttribute('aria-label', 'Open guides menu');
+    offBtn.setAttribute('aria-expanded', 'false');
+    offBtn.setAttribute('aria-controls', 'navCanvas');
+    offBtn.innerHTML = '<svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><path d="m14 15 3 3 3-3"/></svg><span class="nav-btn-label">Guides</span>';
+    // sit right after the (hidden on mobile) top nav, before the spacer
+    if (nav.parentNode) nav.parentNode.insertBefore(offBtn, nav.nextSibling);
+  }
+
+  var canvas = document.getElementById('navCanvas');
+  var backdrop = document.getElementById('navCanvasBackdrop');
+  if (!canvas) {
+    backdrop = document.createElement('div');
+    backdrop.id = 'navCanvasBackdrop';
+    backdrop.className = 'nav-canvas-backdrop';
+    document.body.appendChild(backdrop);
+    canvas = document.createElement('aside');
+    canvas.id = 'navCanvas';
+    canvas.className = 'nav-canvas';
+    canvas.setAttribute('aria-label', 'Guides menu');
+    canvas.innerHTML = '<div class="nav-canvas-head"><strong>Browse guides</strong><button type="button" class="btn nav-canvas-close" id="navCanvasClose" aria-label="Close guides menu"><svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div class="nav-canvas-body" id="navCanvasBody"></div>';
+    document.body.appendChild(canvas);
+  }
+  var canvasBody = document.getElementById('navCanvasBody');
+
+  function buildCanvas() {
+    if (!canvasBody || canvasBody.getAttribute('data-built') === '1') return;
+    for (var g = 0; g < GUIDES_CATALOG.length; g++) {
+      (function (group) {
+        var det = document.createElement('details');
+        det.className = 'nav-cg';
+        if (group.guides.some(function (gd) { return gd[0] === currentFile; })) det.open = true;
+        var sum = document.createElement('summary');
+        sum.className = 'nav-cg-sum';
+        sum.innerHTML = '<span class="nav-cg-name"></span><span class="nav-cg-n"></span>';
+        sum.querySelector('.nav-cg-name').textContent = group.name;
+        sum.querySelector('.nav-cg-n').textContent = group.guides.length;
+        det.appendChild(sum);
+        var list = document.createElement('div');
+        list.className = 'nav-cg-list';
+        for (var k = 0; k < group.guides.length; k++) {
+          var gd = group.guides[k];
+          var a = document.createElement('a');
+          a.className = 'nav-cg-link' + (gd[0] === currentFile ? ' cur' : '');
+          a.href = gd[0];
+          a.textContent = gd[1];
+          list.appendChild(a);
+        }
+        var sec = document.createElement('a');
+        sec.className = 'nav-cg-sec';
+        sec.href = 'index.html#cat-' + group.id;
+        sec.textContent = 'View ' + group.name + ' section \u203A';
+        list.appendChild(sec);
+        det.appendChild(list);
+        canvasBody.appendChild(det);
+      })(GUIDES_CATALOG[g]);
+    }
+    canvasBody.setAttribute('data-built', '1');
+  }
+
+  function openOffcanvas() {
+    buildCanvas();
+    canvas.classList.add('open');
+    backdrop.classList.add('open');
+    offBtn.setAttribute('aria-expanded', 'true');
+    document.body.classList.add('nav-canvas-open');
+    var cb = document.getElementById('navCanvasClose');
+    if (cb) cb.focus();
+  }
+  function closeOffcanvas() {
+    if (!canvas || !canvas.classList.contains('open')) return;
+    canvas.classList.remove('open');
+    backdrop.classList.remove('open');
+    offBtn.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('nav-canvas-open');
+    offBtn.focus();
+  }
+
+  offBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (canvas.classList.contains('open')) closeOffcanvas();
+    else openOffcanvas();
+  });
+  backdrop.addEventListener('click', closeOffcanvas);
+  var closeBtn = document.getElementById('navCanvasClose');
+  if (closeBtn) closeBtn.addEventListener('click', closeOffcanvas);
+  canvas.addEventListener('click', function (e) {
+    var a = e.target.closest('a');
+    if (a) closeOffcanvas();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeOffcanvas();
+  });
+  document.addEventListener('click', function (e) {
+    if (canvas && canvas.classList.contains('open') && !canvas.contains(e.target) && e.target !== offBtn && !offBtn.contains(e.target)) closeOffcanvas();
   });
 })();
 
@@ -1437,10 +1557,11 @@ var CAT_ICONS = {
 })();
 
 // ---------- Favorites -------------------------------------------------------
-// The star is injected into the header so not one of the 101 pages has to carry
-// it. One localStorage key holds every saved link; the star follows the section
-// currently under the header, and favorites.html renders the same list from
-// the same reader. No page implements any of this locally.
+// The star is injected into the header so no page has to carry it. One
+// localStorage key holds every saved link. The star opens a right-hand Saved
+// drawer that lists them and carries the save/remove toggle for the section
+// currently under the header; favorites.html renders the same list from the
+// same reader. No page implements any of this locally.
 (function () {
   'use strict';
 
@@ -1505,9 +1626,12 @@ var CAT_ICONS = {
     star.id = 'favBtn';
     star.className = 'btn';
     star.type = 'button';
-    star.setAttribute('aria-label', 'Save this page');
-    star.setAttribute('aria-pressed', 'false');
-    star.title = 'Save this page';
+    star.setAttribute('aria-haspopup', 'dialog');
+    star.setAttribute('aria-controls', 'favDrawer');
+    star.setAttribute('aria-expanded', 'false');
+    star.setAttribute('aria-label', 'Saved pages');
+    star.setAttribute('data-saved', 'false');
+    star.title = 'Saved pages';
     star.innerHTML = '<svg class="fav-ic" viewBox="0 0 24 24" aria-hidden="true">' +
       '<path d="m12 2.6 2.9 5.9 6.5.95-4.7 4.58 1.11 6.47L12 17.46l-5.81 3.04 1.11-6.47L2.6 9.45l6.5-.95L12 2.6Z"/>' +
       '</svg>';
@@ -1517,25 +1641,31 @@ var CAT_ICONS = {
   }
 
   function sync(target) {
-    if (!star) return;
-    var on = saved(target || currentTarget());
-    var label = on ? 'Remove this saved link' : 'Save this page';
-    star.setAttribute('aria-pressed', on ? 'true' : 'false');
-    star.setAttribute('aria-label', label);
-    star.title = label;
+    var t = target || currentTarget();
+    var on = saved(t);
+    if (star) {
+      var label = 'Saved pages' + (list.length ? ' (' + list.length + ')' : '');
+      star.setAttribute('data-saved', on ? 'true' : 'false');
+      star.setAttribute('aria-label', label);
+      star.title = label;
+    }
+    var toggle = document.getElementById('favToggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var tl = document.getElementById('favToggleLabel');
+      if (tl) {
+        tl.textContent = on ? 'Saved \u00B7 remove' :
+          (t.href.indexOf('#') === -1 ? 'Save this page' : 'Save this section');
+      }
+    }
   }
 
-  function render() {
-    var box = document.getElementById('favList');
+  // One row shape, rendered into every list container: #favList on
+  // favorites.html and #favDrawerList in the sheet. The drawer rows are
+  // compact - one line, no metadata, an icon-only remove - because the sheet
+  // is a quick switcher, while the page is the full manager.
+  function renderList(box, compact) {
     if (!box) return;
-    list = read();
-    var count = document.getElementById('favCount');
-    var clear = document.getElementById('favClear');
-    if (count) {
-      count.textContent = list.length + (list.length === 1 ? ' favorite saved' : ' favorites saved') +
-        ' in this browser';
-    }
-    if (clear) clear.disabled = list.length === 0;
     box.textContent = '';
     if (!list.length) {
       var empty = document.createElement('p');
@@ -1561,9 +1691,9 @@ var CAT_ICONS = {
 
       var rm = document.createElement('button');
       rm.type = 'button';
-      rm.className = 'fav-del';
+      rm.className = compact ? 'fav-del fav-del-ic' : 'fav-del';
       rm.setAttribute('aria-label', 'Remove ' + f.title);
-      rm.textContent = 'Remove';
+      rm.textContent = compact ? '\u00D7' : 'Remove';
       rm.addEventListener('click', function () {
         write(read().filter(function (x, j) { return j !== i; }));
         render();
@@ -1574,21 +1704,130 @@ var CAT_ICONS = {
     });
   }
 
+  function render() {
+    list = read();
+    var count = document.getElementById('favCount');
+    var clear = document.getElementById('favClear');
+    if (count) {
+      count.textContent = list.length + (list.length === 1 ? ' favorite saved' : ' favorites saved') +
+        ' in this browser';
+    }
+    if (clear) clear.disabled = list.length === 0;
+    renderList(document.getElementById('favList'));
+    renderList(document.getElementById('favDrawerList'), true);
+    var dcount = document.getElementById('favDrawerCount');
+    if (dcount) dcount.textContent = list.length + (list.length === 1 ? ' saved link' : ' saved links');
+    var dclear = document.getElementById('favDrawerClear');
+    if (dclear) dclear.disabled = list.length === 0;
+  }
+
+  // --- the Saved drawer ------------------------------------------------------
+  // The header star opens this sheet; saving and removing happen inside it
+  // (and in the full list on favorites.html). Built here so no page carries
+  // the markup, exactly like the header star itself.
+  function mk(tag, cls, id) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (id) e.setAttribute('id', id);
+    return e;
+  }
+
+  var drawer = document.getElementById('favDrawer');
+  var backdrop = document.getElementById('favBackdrop');
+  if (!drawer) {
+    backdrop = mk('div', 'fav-backdrop', 'favBackdrop');
+    document.body.appendChild(backdrop);
+
+    drawer = mk('aside', 'fav-drawer', 'favDrawer');
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-label', 'Saved pages');
+
+    var head = mk('div', 'fav-drawer-head');
+    var headTitle = mk('strong');
+    headTitle.textContent = 'Saved pages';
+    head.appendChild(headTitle);
+    var close = mk('button', 'btn fav-drawer-close', 'favDrawerClose');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close saved pages');
+    close.innerHTML = '<svg class="theme-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    head.appendChild(close);
+    drawer.appendChild(head);
+
+    var tools = mk('div', 'fav-drawer-tools');
+    var toggle = mk('button', 'fav-toggle', 'favToggle');
+    toggle.type = 'button';
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.innerHTML = '<svg class="fav-ic" viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="m12 2.6 2.9 5.9 6.5.95-4.7 4.58 1.11 6.47L12 17.46l-5.81 3.04 1.11-6.47L2.6 9.45l6.5-.95L12 2.6Z"/>' +
+      '</svg>';
+    var toggleLabel = mk('span', '', 'favToggleLabel');
+    toggleLabel.textContent = 'Save this page';
+    toggle.appendChild(toggleLabel);
+    tools.appendChild(toggle);
+    drawer.appendChild(tools);
+
+    var dlist = mk('div', 'fav-drawer-list', 'favDrawerList');
+    dlist.setAttribute('aria-live', 'polite');
+    drawer.appendChild(dlist);
+
+    var foot = mk('div', 'fav-drawer-foot');
+    var dcount = mk('span', 'fav-count', 'favDrawerCount');
+    dcount.textContent = '0 saved links';
+    foot.appendChild(dcount);
+    var dclear = mk('button', 'fav-del', 'favDrawerClear');
+    dclear.type = 'button';
+    dclear.disabled = true;
+    dclear.textContent = 'Clear all';
+    foot.appendChild(dclear);
+    drawer.appendChild(foot);
+
+    document.body.appendChild(drawer);
+  }
+
+  function openDrawer() {
+    if (!drawer || !star) return;
+    render();
+    sync(currentTarget());
+    drawer.classList.add('open');
+    if (backdrop) backdrop.classList.add('open');
+    star.setAttribute('aria-expanded', 'true');
+    document.body.classList.add('fav-open');
+    var c = document.getElementById('favDrawerClose');
+    if (c) c.focus();
+  }
+
+  // keepFocus is for a click on a saved link: the browser is about to move
+  // focus to the destination, so pulling it back to the star would fight it.
+  function closeDrawer(keepFocus) {
+    if (!drawer || !drawer.classList.contains('open')) return;
+    drawer.classList.remove('open');
+    if (backdrop) backdrop.classList.remove('open');
+    if (star) star.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('fav-open');
+    if (!keepFocus && star) star.focus();
+  }
+
+  function toggleTarget() {
+    var target = currentTarget();
+    var before = read();
+    var next = before.filter(function (f) { return f.href !== target.href; });
+    if (next.length === before.length) {
+      next.push({
+        href: target.href, title: target.title, page: target.page,
+        added: new Date().toISOString()
+      });
+    }
+    write(next);
+    list = next;
+    sync(target);
+    render();
+  }
+
   if (star) {
-    star.addEventListener('click', function () {
-      var target = currentTarget();
-      var before = read();
-      var next = before.filter(function (f) { return f.href !== target.href; });
-      if (next.length === before.length) {
-        next.push({
-          href: target.href, title: target.title, page: target.page,
-          added: new Date().toISOString()
-        });
-      }
-      write(next);
-      list = next;
-      sync(target);
-      render();
+    star.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (drawer && drawer.classList.contains('open')) closeDrawer();
+      else openDrawer();
     });
 
     var favTimer = null;
@@ -1599,15 +1838,30 @@ var CAT_ICONS = {
     window.addEventListener('hashchange', function () { sync(currentTarget()); });
   }
 
-  var favClear = document.getElementById('favClear');
-  if (favClear) {
-    favClear.addEventListener('click', function () {
-      write([]);
-      list = [];
-      render();
-      sync(currentTarget());
+  var toggleBtn = document.getElementById('favToggle');
+  if (toggleBtn) toggleBtn.addEventListener('click', toggleTarget);
+  var favClose = document.getElementById('favDrawerClose');
+  if (favClose) favClose.addEventListener('click', function () { closeDrawer(); });
+  if (backdrop) backdrop.addEventListener('click', function () { closeDrawer(); });
+  if (drawer) {
+    drawer.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('a')) closeDrawer(true);
     });
   }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeDrawer();
+  });
+
+  function clearAll() {
+    write([]);
+    list = [];
+    render();
+    sync(currentTarget());
+  }
+  var favClear = document.getElementById('favClear');
+  if (favClear) favClear.addEventListener('click', clearAll);
+  var favDrawerClear = document.getElementById('favDrawerClear');
+  if (favDrawerClear) favDrawerClear.addEventListener('click', clearAll);
   window.addEventListener('storage', function (e) {
     if (e.key && e.key !== FAV_KEY) return;
     list = read();

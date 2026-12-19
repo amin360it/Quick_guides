@@ -21,7 +21,12 @@ function need(label, haystack, needle) {
 console.log('=== shell.js ===');
 need('storage key', js, "var FAV_KEY = 'amin360it-favs';");
 need('header injection', js, "star.id = 'favBtn';");
-need('aria-pressed state', js, "star.setAttribute('aria-pressed'");
+need('saved state on the star', js, "star.setAttribute('data-saved'");
+need('star opens a dialog', js, "star.setAttribute('aria-haspopup', 'dialog')");
+need('drawer built by the shell', js, "getElementById('favDrawer')");
+need('drawer save toggle', js, "getElementById('favToggle')");
+need('drawer list renderer', js, "getElementById('favDrawerList')");
+need('drawer clear handler', js, "getElementById('favDrawerClear')");
 need('section under header rule', js, 'getBoundingClientRect().top > top');
 need('heading candidates', js, 'main h2[id], main h3[id]');
 need('entry href', js, 'href: target.href');
@@ -35,8 +40,9 @@ need('cross-tab sync', js, "addEventListener('storage'");
 
 console.log('=== shell.css ===');
 need('right-hand control order', css, 'header.top #favBtn{order:4;}');
-need('saved icon state', css, '#favBtn[aria-pressed="true"] .fav-ic{fill:currentColor;}');
-['.fav-tools', '.fav-count', 'button.fav-del', '#favList', '.fav-row', '.fav-link', '.fav-meta', '.fav-empty']
+need('saved icon state', css, '#favBtn[data-saved="true"] .fav-ic{fill:currentColor;}');
+['.fav-tools', '.fav-count', 'button.fav-del', '#favList', '.fav-row', '.fav-link', '.fav-meta', '.fav-empty',
+ '.fav-backdrop', '.fav-drawer', '.fav-drawer-list', '.fav-toggle', '.fav-del-ic']
   .forEach((sel) => need('styled ' + sel, css, sel));
 const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const open = (stripped.match(/{/g) || []).length;

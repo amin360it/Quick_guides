@@ -189,6 +189,7 @@
   /* every inner scrolling region: the guide sidebar, the nav dropdown, the
      hub sidebar and drawer, topic lists, code blocks and tables */
   nav#toc,
+  .fav-drawer-list,
   .topnav .tn-scroll,
   .am-side-nav,
   .am-drawer,
@@ -200,6 +201,7 @@
     scrollbar-color:var(--scroll-thumb) var(--scroll-track);
   }
   nav#toc::-webkit-scrollbar,
+  .fav-drawer-list::-webkit-scrollbar,
   .topnav .tn-scroll::-webkit-scrollbar,
   .am-side-nav::-webkit-scrollbar,
   .am-drawer::-webkit-scrollbar,
@@ -208,6 +210,7 @@
   .table-scroll::-webkit-scrollbar,
   table::-webkit-scrollbar{width:var(--scroll-size); height:var(--scroll-size-h);}
   nav#toc::-webkit-scrollbar-track,
+  .fav-drawer-list::-webkit-scrollbar-track,
   .topnav .tn-scroll::-webkit-scrollbar-track,
   .am-side-nav::-webkit-scrollbar-track,
   .am-drawer::-webkit-scrollbar-track,
@@ -216,6 +219,7 @@
   .table-scroll::-webkit-scrollbar-track,
   table::-webkit-scrollbar-track{background:var(--scroll-track);}
   nav#toc::-webkit-scrollbar-thumb,
+  .fav-drawer-list::-webkit-scrollbar-thumb,
   .topnav .tn-scroll::-webkit-scrollbar-thumb,
   .am-side-nav::-webkit-scrollbar-thumb,
   .am-drawer::-webkit-scrollbar-thumb,
@@ -229,6 +233,7 @@
     background-clip:padding-box;
   }
   nav#toc::-webkit-scrollbar-thumb:hover,
+  .fav-drawer-list::-webkit-scrollbar-thumb:hover,
   .topnav .tn-scroll::-webkit-scrollbar-thumb:hover,
   .am-side-nav::-webkit-scrollbar-thumb:hover,
   .am-drawer::-webkit-scrollbar-thumb:hover,
@@ -237,6 +242,7 @@
   .table-scroll::-webkit-scrollbar-thumb:hover,
   table::-webkit-scrollbar-thumb:hover{background:var(--scroll-thumb-hov); background-clip:padding-box;}
   nav#toc::-webkit-scrollbar-thumb:active,
+  .fav-drawer-list::-webkit-scrollbar-thumb:active,
   .topnav .tn-scroll::-webkit-scrollbar-thumb:active,
   .am-side-nav::-webkit-scrollbar-thumb:active,
   .am-drawer::-webkit-scrollbar-thumb:active,
@@ -431,8 +437,8 @@
     fill:none; stroke:currentColor; stroke-width:1.8;
     stroke-linecap:round; stroke-linejoin:round;
   }
-  #favBtn[aria-pressed="true"]{color:var(--accent);}
-  #favBtn[aria-pressed="true"] .fav-ic{fill:currentColor;}
+  #favBtn[data-saved="true"]{color:var(--accent);}
+  #favBtn[data-saved="true"] .fav-ic{fill:currentColor;}
   #burger{display:none;}
   .theme-ic{width:17px;height:17px;}
 
@@ -596,7 +602,11 @@
   .ch-toc-list a::before{
     content:'';
     position:absolute;
-    left: 16px;
+    /* the global *{box-sizing:border-box} reset does not match pseudo-elements,
+       so declare it here: without it the 9px node plus its 2px border is 13px
+       wide and left:18px puts its centre at 24.5px, 2px right of the spine. */
+    box-sizing:border-box;
+    left:18px;   /* 18 + 9/2 = 22.5, the spine's centre */
     top:12px;
     width:9px;
     height:9px;
@@ -628,7 +638,7 @@
     .ch-toc-list{padding:3px 0;}
     .ch-toc-list::before{left:16px;}
     .ch-toc-list a{padding:8px 12px 8px 32px; font-size:13px;}
-    .ch-toc-list a::before{left:12px; top:12px; width:8px; height:8px;}
+    .ch-toc-list a::before{left:12.5px; top:12px; width:8px; height:8px;}
   }
 
   /* Main
@@ -1064,59 +1074,102 @@
 .topnav .tn-caret{width:10px; height:10px; flex:none; transition:transform .15s; opacity:.6;}
 .topnav .tn-item.open > .tn-btn .tn-caret{transform:rotate(90deg);}
 
-/* the panel. One flat drop, top-aligned, narrow enough to never overflow. */
+/* Mega panel: one trigger, a wide multi-column sheet of top-level
+   categories, each column listing its guide links. */
 .topnav .tn-menu{
   position:absolute; top:100%; left:0; z-index:70;
-  max-height:min(70vh, 620px); overflow:visible;
   background:var(--panel); border:1px solid var(--am-line); border-top:3px solid var(--brand);
-  box-shadow:0 10px 26px rgba(16,24,40,.20);
+  box-shadow:0 18px 40px rgba(16,24,40,.25);
   display:none;
 }
 .topnav .tn-item.open > .tn-menu{display:block;}
+.topnav .tn-menu.tn-mega-panel{
+  position:fixed; top:var(--topbar-h); left:50%; transform:translateX(-50%);
+  width:min(1180px, calc(100vw - 24px)); max-height:min(78vh, 760px);
+  display:none; flex-direction:column; overflow:hidden;
+}
+.topnav .tn-item.open > .tn-menu.tn-mega-panel{display:flex;}
 
-/* the guide list: one column, scrollable, with a filter box on top */
-.topnav .tn-filter{padding:10px 12px 8px; border-bottom:1px solid var(--am-line);}
+.topnav .tn-filter{padding:12px 16px 10px; border-bottom:1px solid var(--am-line); background:var(--bg);}
 .topnav .tn-filter input{
-  width:100%; height:34px; padding:0 10px; font:inherit; font-size:13px;
+  width:100%; height:38px; padding:0 12px; font:inherit; font-size:13.5px;
   border:1px solid var(--am-line); border-radius:var(--radius);
-  background:var(--bg); color:var(--text); outline:none;
+  background:var(--panel); color:var(--text); outline:none;
 }
-.topnav .tn-filter input:focus{border-color:var(--brand); background:var(--panel);}
-.topnav .tn-scroll{max-height:min(64vh,540px); overflow-y:auto; padding:4px 0 8px;}
-.topnav .tn-cat-h{
-  position:sticky; top:0; z-index:1;
-  display:flex; align-items:center; gap:8px;
-  padding:9px 14px 6px; font-size:11px; font-weight:700;
-  letter-spacing:.09em; text-transform:uppercase; color:var(--muted);
-  background:var(--panel); border-bottom:1px solid var(--am-line);
+.topnav .tn-filter input:focus{border-color:var(--brand); box-shadow:0 0 0 2px var(--accent-soft);}
+
+.topnav .tn-scroll{overflow-y:auto; min-height:0;}
+/* The categories are a balanced multi-column flow rather than a grid. A grid
+   sizes every row to its tallest cell, so Foundations (3 links) sat beside
+   Languages (21) and left 18 rows of blank space before the next row began.
+   Multi-column balances the whole set, and break-inside keeps a category and
+   its links together. */
+.topnav .tn-mega-cols{
+  columns:4; column-gap:20px; padding:16px 18px 20px;
 }
-.topnav .tn-cat-h .am-glyph{width:14px; height:14px; flex:none;}
+.topnav .tn-col{min-width:0; break-inside:avoid; margin:0 0 14px;}
+.topnav .tn-col-h{
+  font-size:10.5px; font-weight:700; text-transform:uppercase;
+  letter-spacing:.14em; color:var(--muted);
+  padding:0 8px 7px; margin-bottom:4px;
+  border-bottom:1px solid var(--am-line);
+}
 .topnav .tn-link{
-  display:flex; align-items:center; gap:9px;
-  padding:6px 14px; color:var(--text); text-decoration:none;
-  font-size:13.5px; line-height:1.4; border-left:4px solid transparent;
+  display:flex; align-items:center; gap:8px; padding:6px 8px;
+  font-size:13px; color:var(--text); text-decoration:none; line-height:1.35;
+  border-radius:var(--radius);
+  transition:background .1s ease, color .1s ease;
 }
-/* Guide mark injected by shell.js; text-only rows are unaffected by the gap. */
-.topnav .tn-link .am-glyph{width:17px; height:17px; flex:none;}
-.topnav .tn-link:hover{
-  background:var(--brand); color:var(--brand-ink);
-  border-left-color:var(--brand-hov); text-decoration:none;
-}
+.topnav .tn-link .am-glyph{width:16px; height:16px; flex:none;}
+.topnav .tn-link:hover{ background:var(--am-hover); color:var(--accent); }
 .topnav .tn-link:focus-visible{outline:2px solid var(--brand); outline-offset:-2px;}
-.topnav .tn-link.cur{
-  background:var(--accent-soft); color:var(--accent); font-weight:700;
-  border-left-color:var(--brand);
-}
-.topnav .tn-chap{white-space:normal; padding:6px 14px;}
+.topnav .tn-link.cur{ color:var(--accent); font-weight:700; background:var(--am-active); box-shadow:inset 3px 0 0 var(--brand); }
 .topnav .tn-menu-note{
-  display:block; padding:10px 14px; font-size:12.5px; font-weight:700;
+  display:block; padding:11px 16px; font-size:12.5px; font-weight:700;
   color:var(--accent); text-decoration:none;
   border-top:1px solid var(--am-line); background:var(--bg);
 }
 .topnav .tn-menu-note:hover{background:var(--am-hover); color:var(--brand);}
 
-/* the panel is now a fixed, narrow column, so it never needs to be wide */
-.topnav .tn-menu{width:300px; min-width:300px; max-width:88vw;}
+@media (max-width:1100px){
+  .topnav .tn-mega-cols{columns:2;}
+}
+
+/* Mobile: hide the bar, expose a Guides button and a right-side off-canvas */
+.nav-btn{display:none; align-items:center; gap:8px; white-space:nowrap;}
+.nav-btn-label{font-size:13px;}
+@media (max-width:560px){
+  .nav-btn-label{display:none;}
+  header.top .nav-btn{padding:0 12px;}
+}
+.nav-canvas-backdrop{position:fixed; inset:0; background:rgba(2,10,28,.45); opacity:0; pointer-events:none; transition:opacity .18s ease; z-index:90;}
+.nav-canvas-backdrop.open{opacity:1; pointer-events:auto;}
+.nav-canvas{position:fixed; top:0; right:0; bottom:0; width:min(360px, calc(100vw - 24px)); background:var(--panel); border-left:1px solid var(--am-line); box-shadow:-12px 0 30px rgba(0,0,0,.22); transform:translateX(100%); transition:transform .2s ease; z-index:91; display:flex; flex-direction:column; visibility:hidden;}
+.nav-canvas.open{transform:translateX(0); visibility:visible;}
+.nav-canvas-head{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--am-line); background:var(--bg); color:var(--text);}
+.nav-canvas-head strong{font-size:14px;}
+.nav-canvas-close{width:42px; min-width:42px; height:42px; justify-content:center; padding:0;}
+.nav-canvas-body{overflow-y:auto; padding:10px 12px 18px;}
+.nav-cg{border:1px solid var(--am-line); border-radius:var(--radius); background:var(--bg); margin:0 0 8px; overflow:hidden;}
+.nav-cg-sum{list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px; font-size:13px; font-weight:700; color:var(--text);}
+.nav-cg-sum::-webkit-details-marker{display:none;}
+.nav-cg-sum::after{content:'+'; color:var(--muted); font-size:16px; line-height:1;}
+.nav-cg[open] .nav-cg-sum::after{content:'–';}
+.nav-cg-n{margin-left:auto; font-size:11px; color:var(--muted); font-family:var(--font-mono); font-weight:400;}
+.nav-cg-list{padding:4px 8px 10px; border-top:1px solid var(--am-line); display:flex; flex-direction:column; gap:2px;}
+.nav-cg-link{display:block; padding:8px; font-size:13px; color:var(--text); text-decoration:none; border-radius:var(--radius); line-height:1.35;}
+.nav-cg-link:hover{background:var(--am-hover); color:var(--accent);}
+.nav-cg-link.cur{background:var(--am-active); color:var(--accent); font-weight:700; box-shadow:inset 3px 0 0 var(--brand);}
+.nav-cg-sec{display:block; padding:9px 8px 2px; font-size:12px; font-weight:700; color:var(--accent); text-decoration:none;}
+body.nav-canvas-open{overflow:hidden;}
+
+@media (max-width:1100px){
+  .topnav{display:none !important;}
+  .nav-btn{display:inline-flex;}
+}
+@media (min-width:1101px){
+  .nav-canvas,.nav-canvas-backdrop{display:none !important;}
+}
 
 /* The bar no longer wraps, so below tablet width the brand shrinks and the
    panels anchor to the right edge instead of overflowing the viewport. */
@@ -1133,11 +1186,16 @@
   .topnav .tn-btn{padding:0 9px; font-size:13px;}
   .topnav .tn-caret{display:none;}
 }
-/* very narrow: drop the chevron too, and shrink the mark */
+/* very narrow: drop the chevron too, and shrink the mark and the control
+   padding so burger + brand + Guides + theme + mode + saved star still fit
+   inside a 360px viewport */
 @media (max-width:400px){
   header.top .logo-sep{display:none;}
-  header.top .logo-img{height:26px;}
-  header.top .logo-brand{font-size:15px;}
+  header.top .logo{gap:6px; padding:0 8px 0 6px;}
+  header.top .logo-img{height:22px;}
+  header.top .logo-brand{font-size:14px;}
+  header.top .nav-btn{padding:0 8px;}
+  header.top #themeBtn, header.top #modeBtn{padding:0 8px;}
 }
 /* ---------- Topic descriptions & code captions ---------- */
 /* main#content in the selector: the paragraph rule above is more specific
@@ -1983,6 +2041,80 @@ button.fav-del:disabled{opacity:.5; cursor:not-allowed;}
   border:1px dashed var(--border); border-radius:var(--radius);
 }
 
+/* ---- Saved pages drawer ----
+   Opened by the header star. Same off-canvas mechanics as the guides menu:
+   a right-hand sheet plus a scrim, translated out of view while closed, so
+   its links stay out of the tab order until it is open. */
+.fav-backdrop{
+  position:fixed; inset:0; background:rgba(2,10,28,.45);
+  opacity:0; pointer-events:none; transition:opacity .18s ease; z-index:92;
+}
+.fav-backdrop.open{opacity:1; pointer-events:auto;}
+.fav-drawer{
+  position:fixed; top:0; right:0; bottom:0; z-index:93;
+  width:min(380px, calc(100vw - 24px));
+  display:flex; flex-direction:column;
+  background:var(--panel); border-left:1px solid var(--am-line);
+  box-shadow:-12px 0 30px rgba(0,0,0,.22);
+  transform:translateX(100%); transition:transform .2s ease; visibility:hidden;
+}
+.fav-drawer.open{transform:translateX(0); visibility:visible;}
+.fav-drawer-head{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:10px 12px 10px 16px;
+  border-bottom:1px solid var(--am-line); background:var(--bg);
+}
+.fav-drawer-head strong{font-size:14px;}
+.fav-drawer-close{width:42px; min-width:42px; height:42px; justify-content:center; padding:0;}
+.fav-drawer-tools{padding:12px 14px; border-bottom:1px solid var(--am-line);}
+.fav-toggle{
+  display:flex; align-items:center; gap:10px; width:100%; min-height:44px;
+  padding:8px 12px; font:inherit; font-size:13.5px; text-align:left; cursor:pointer;
+  color:var(--text); background:var(--bg);
+  border:1px solid var(--border); border-radius:var(--radius);
+  transition:background .14s, color .14s, border-color .14s;
+}
+.fav-toggle:hover{background:var(--am-hover); border-color:var(--accent);}
+.fav-toggle:focus-visible{outline:2px solid var(--brand); outline-offset:2px;}
+.fav-toggle[aria-pressed="true"]{
+  color:var(--accent); border-color:var(--accent); background:var(--accent-soft);
+}
+.fav-toggle .fav-ic{
+  width:18px; height:18px; flex:none;
+  fill:none; stroke:currentColor; stroke-width:1.8;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.fav-toggle[aria-pressed="true"] .fav-ic{fill:currentColor;}
+.fav-drawer-list{
+  flex:1; overflow-y:auto; overscroll-behavior:contain;
+  padding:10px 12px; display:flex; flex-direction:column; gap:8px;
+}
+/* Compact rows: one line per saved link, hairline-separated instead of boxed,
+   no metadata and an icon-only remove - the sheet is a quick switcher, the
+   favorites page stays the full manager. */
+.fav-drawer-list .fav-row{
+  flex-wrap:nowrap; align-items:center; gap:6px;
+  padding:2px 0 2px 10px;
+  background:transparent; border:0; border-bottom:1px solid var(--am-line); border-radius:0;
+}
+.fav-drawer-list .fav-row:last-child{border-bottom:0;}
+.fav-drawer-list .fav-link{
+  flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font-weight:500; text-decoration:none;
+}
+.fav-drawer-list .fav-link:hover{text-decoration:underline;}
+.fav-drawer-list .fav-meta{display:none;}
+.fav-drawer-list .fav-del-ic{
+  flex:none; min-width:44px; min-height:44px; padding:0;
+  font-size:17px; line-height:1;
+}
+.fav-drawer-foot{
+  display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  padding:10px 14px; border-top:1px solid var(--am-line); background:var(--bg);
+}
+.fav-drawer-foot .fav-count{flex:1;}
+body.fav-open{overflow:hidden;}
+
 /* ==========================================================================
    Amin360iT | colour-mode control
    A palette button beside the theme button, and its popover. Two independent
@@ -2080,8 +2212,8 @@ button.fav-del:disabled{opacity:.5; cursor:not-allowed;}
    does not fit on a phone. The swatch stays, because it is the only way to tell
    two modes apart once the name is gone. */
 @media (max-width:520px) {
-  .mode-wrap > .btn { font-size:0; padding:0 12px; gap:0; }
-  .mode-wrap > .btn .mode-swatch { width:16px; height:16px; }
+  #modeBtn { font-size:0; padding:0 12px; gap:0; }
+  #modeSwatch { width:16px; height:16px; }
   .mode-pop { right:0; min-width:168px; }
 }
 

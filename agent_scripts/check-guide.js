@@ -87,7 +87,7 @@ if (navTop !== h2all) problems.push(`sidebar chapters ${navTop} != h2 ${h2all}`)
 
 // band
 const band = (s.match(/<span class="am-band-s">([^<]*)<\/span>/) || [, ''])[1];
-const bandNums = band.match(/(\d+) chapters &middot; (\d+) topics &middot; (\d+) code samples/);
+const bandNums = band.match(/(\d+) chapters &middot; (\d+) topics &middot; (\d+) code samples?/);
 if (!bandNums) problems.push('band count string missing/wrong format');
 else if (+bandNums[1] !== sec) problems.push(`band chapters ${bandNums[1]} != ${sec}`);
 else if (+bandNums[2] !== h2all + h3all) problems.push(`band topics ${bandNums[2]} != h2+h3 ${h2all + h3all}`);
