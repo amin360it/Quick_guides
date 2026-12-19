@@ -393,7 +393,11 @@ var GUIDES_CATALOG = [
   { id: 'wordpress', name: 'WordPress', guides: [
     ['wordpress.html', 'WordPress'],
     ['wp-theme.html', 'WordPress Theme Development'],
-    ['wp-plugin.html', 'WordPress Plugin Development']
+    ['wp-plugin.html', 'WordPress Plugin Development'],
+    ['woocommerce.html', 'WooCommerce'],
+    ['woocommerce-theme.html', 'WooCommerce Themes'],
+    ['woocommerce-plugin.html', 'WooCommerce Extensions'],
+    ['woocommerce-payments.html', 'WooCommerce Gateways']
   ] },
   { id: 'payments', name: 'Payments & Commerce', guides: [
     ['payments.html', 'Payments'],
@@ -422,11 +426,7 @@ var GUIDES_CATALOG = [
     ['worldpay.html', 'Worldpay'],
     ['paystack.html', 'Paystack'],
     ['flutterwave.html', 'Flutterwave'],
-    ['klarna.html', 'Klarna'],
-    ['woocommerce.html', 'WooCommerce'],
-    ['woocommerce-theme.html', 'WooCommerce Themes'],
-    ['woocommerce-plugin.html', 'WooCommerce Extensions'],
-    ['woocommerce-payments.html', 'WooCommerce Gateways'],
+    ['klarna.html', 'Klarna']
   ] },
   { id: 'ai', name: 'AI & ML', guides: [
     ['ai-models.html', 'AI Models'],
