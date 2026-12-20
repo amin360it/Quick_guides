@@ -1,0 +1,738 @@
+<section class="chapter">
+<h2 id="ch10-microservices" data-toc>10 &middot; Day 10: Microservices Architecture</h2>
+<p class="topic-desc">Distribution is a cost you pay to buy something specific: independent scaling, independent failure, independent release, or an organisational boundary that cannot be crossed any other way. This day is about deciding when the trade is worth it, where the seams belong, and what the bill looks like after the first year.</p>
+
+<h3 id="ch10-monolith-spectrum" data-toc>10.1 Monolith, Modular Monolith, Microservices</h3>
+<p class="topic-desc">The three shapes differ in how many deployment units you operate and whether a boundary is enforced by a compiler or by a network.</p>
+
+<h4>What actually differs</h4>
+<p>The three words describe deployment topology, not code size or code quality. A <strong>monolith</strong> is one deployable artifact: one process tree, one release cadence, one schema, one place where a stack trace ends. A <strong>modular monolith</strong> is still one artifact, but its modules own their data and communicate through explicit interfaces, and a static check fails the build when one module reaches into another's internals. <strong>Microservices</strong> keep those modules and insert a network between them, so each becomes a process with its own pipeline, datastore and failure mode.</p>
+<p>A 400,000-line monolith with enforced modules can be far more maintainable than thirty services that share one schema. The words tell you nothing until you know how boundaries are enforced. What changes qualitatively at the microservice boundary is the <em>call</em>: an in-process function either returns or throws, while a network call can succeed on the server and fail on the response path, arrive twice, arrive late, or not arrive at all. Every hard problem of distributed systems follows from that one substitution.</p>
+
+<h4>The trade-offs, honestly</h4>
+<table>
+<tr><th>Dimension</th><th>Monolith</th><th>Microservices</th></tr>
+<tr><td>Release unit</td><td>One artifact, one pipeline</td><td>One per service, n pipelines</td></tr>
+<tr><td>Change risk</td><td>Whole app redeploys together</td><td>Blast radius limited per service</td></tr>
+<tr><td>Transactions</td><td>Local ACID</td><td>Sagas, outbox, reconciliation</td></tr>
+<tr><td>Latency</td><td>In-process calls, nanoseconds</td><td>Network hops, milliseconds plus tails</td></tr>
+<tr><td>Failure domain</td><td>Shared process: one bug can kill all</td><td>Isolated, but partial failure everywhere</td></tr>
+<tr><td>Scaling</td><td>Whole app, same shape</td><td>Per service, per bottleneck</td></tr>
+<tr><td>Debugging</td><td>One stack trace</td><td>Correlation across many traces</td></tr>
+<tr><td>Operational load</td><td>Low fixed cost</td><td>High fixed cost per service</td></tr>
+<tr><td>Team autonomy</td><td>Coordination inside one repo</td><td>Autonomy with contract management</td></tr>
+</table>
+<p>Read the table as a set of forces rather than a score. Small teams feel the operational column most: every extra service is a pipeline, a dashboard, an on-call rotation and a dependency update. Large organisations feel the coordination column most: the release train and the merge queue become the bottleneck, and a service boundary is the only way to let two teams move without negotiating every day. Neither column is universal, which is why copying another company's topology is such a reliable way to import costs you did not need.</p>
+
+<h4>The distributed monolith</h4>
+<p>The worst outcome is not either endpoint; it is the shape that pays every microservice cost and gets none of the benefits. Its symptoms are unmistakable once you look: a release requires deploying four services together, two services write the same tables, the call graph is a synchronous chain where one slow leaf stalls every entry point, and one team owns all of it. That system has all the failure modes of distribution and the coupling of a monolith.</p>
+<p>It usually happens for mundane reasons. Teams split by technical layer (a UI service, a logic service, a data service) or by noun (an Order service, an OrderItem service, a Customer service), so every real workflow spans several of them. The shared database survives because migrating it is harder than creating the services. The deployment pipeline stays shared because nobody funded the platform work. The result is a monolith with a network in the middle, and the network is strictly worse than the function call it replaced.</p>
+
+<h4>A decision rule that survives contact</h4>
+<p>Start with a modular monolith unless a specific, measured force says otherwise. The forces worth acting on are narrow: a component needs an order of magnitude more capacity than the rest, a regulatory boundary requires separate data custody, a team is genuinely blocked from releasing by another team's cadence, or a failure domain must be isolated because its outage cannot be allowed to take down checkout. Extract when the seam is already proven by the module boundary inside the monolith, not before.</p>
+<p>Every extraction should be recorded in an architecture decision record with the force observed, the alternative rejected and the operational owner. That record is the only defence against re-litigating the same decision eighteen months later from memory. It is also the answer to the most useful question in this area: not "should we use microservices" but "which subsystem has a requirement the rest does not have, and is that requirement worth a network".</p>
+
+<div class="codeWrap"><pre><code># setup.cfg - import-linter turns module boundaries into a CI gate
+[importlinter]
+root_package = shop
+
+[importlinter:contract:catalog-is-private]
+name = Only catalog may import catalog internals
+type = forbidden
+source_modules =
+    shop.orders
+    shop.checkout
+forbidden_modules =
+    shop.catalog.internal
+
+[importlinter:contract:no-cycles]
+name = Modules form a DAG
+type = independence
+modules =
+    shop.catalog
+    shop.orders
+    shop.checkout
+    shop.payments</code></pre></div>
+
+<h3 id="ch10-boundary-method" data-toc>10.2 Finding Service Boundaries</h3>
+<p class="topic-desc">A boundary is good if the data and the decisions inside it change together, and everything outside it can tolerate a network call.</p>
+
+<h4>Start with the domain, then reconcile with the org</h4>
+<p>The durable unit is a <strong>bounded context</strong>: a part of the business where one vocabulary has one meaning. In a warehouse, "order" means a customer's purchase; in fulfilment it means a pick list; in billing it means an invoice line. Forcing those into one canonical <code>Order</code> entity is how you get a service that every team must change. Domain-driven design gives you the vocabulary for this, and event storming gives you the raw material: the commands, the events, the policies and the hot spots, written on a wall before any code exists.</p>
+<p>Capability boundaries ("checkout", "fulfilment", "catalog") age better than entity boundaries ("customer", "product", "address"). An entity service is chatty by construction, because every workflow touches several nouns; a capability service owns the whole workflow and its data. Conway's law is not a warning to ignore the org chart but a prediction about what your boundaries will look like in two years. Either design the teams to match the intended boundaries or accept that the boundary will drift toward the teams.</p>
+
+<h4>Data ownership is the decisive test</h4>
+<p>If two services write the same table, you have one service with two deployables. The transaction boundary is the real boundary: whatever must commit atomically belongs to one owner. Aggregate roots from domain modelling are a good first approximation, because they are exactly the units the business already treats as consistent together.</p>
+<p>Ask who is authoritative for each fact. A customer's legal name has one owner; an order's shipping address may be a copy taken at the time of purchase, and that copy should not silently follow later edits to the customer record. <strong>Event-carried state transfer</strong> (publish the fact, let consumers keep their own projection) and <strong>API reads</strong> (ask the owner at read time) are both valid, but they have different failure modes: the first is stale and available, the second is fresh and fragile.</p>
+
+<h4>Measure before you split</h4>
+<p>Three cheap measurements beat a whiteboard debate. The foreign-key graph tells you which tables are already transactional neighbours. Change coupling from version control tells you which files are edited in the same commit, which is often a better module detector than the package structure. The call graph from production traces tells you which paths actually run together. If two candidate services show up as a cluster in all three, they are one service.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL: foreign keys that cross a candidate module boundary
+SELECT c.conname,
+       fn.nspname || '.' || f.relname AS from_table,
+       tn.nspname || '.' || t.relname AS to_table
+FROM pg_constraint c
+JOIN pg_class f      ON f.oid = c.conrelid
+JOIN pg_namespace fn ON fn.oid = f.relnamespace
+JOIN pg_class t      ON t.oid = c.confrelid
+JOIN pg_namespace tn ON tn.oid = t.relnamespace
+WHERE c.contype = 'f'
+  AND fn.nspname &lt;&gt; tn.nspname
+ORDER BY 2, 3;</code></pre></div>
+
+<div class="codeWrap"><pre><code># coupling.py - files that change in the same commit are one boundary candidate
+import collections
+import subprocess
+
+out = subprocess.run(
+    ["git", "log", "--name-only", "--pretty=format:"],
+    capture_output=True, text=True, check=True,
+).stdout
+
+pairs = collections.Counter()
+commit = []
+for line in out.splitlines():
+    if not line.strip():
+        for a in commit:
+            for b in commit:
+                if a &lt; b:
+                    pairs[(a, b)] += 1
+        commit = []
+    else:
+        commit.append(line)
+
+for (a, b), n in pairs.most_common(10):
+    print(f"{n:4d}  {a}  &lt;->  {b}")</code></pre></div>
+
+<h4>Failure modes of a wrong boundary</h4>
+<p>The symptoms arrive as latency and on-call load, never as a compile error. Calls become chatty, so one page view needs twelve round trips. Cyclic dependencies appear, so A waits on B while B waits on A and both time out together. A "workflow" service starts coordinating everyone else's transactions, which is a distributed monolith with a nicer name. Teams need a weekly sync to release, which is the coordination cost you split to avoid. The honest fix is usually to merge two services back, and the most common reason it is delayed is that merging feels like an admission of failure rather than an engineering decision.</p>
+
+<h3 id="ch10-sync-async-choice" data-toc>10.3 Synchronous versus Asynchronous Communication</h3>
+<p class="topic-desc">Synchronous calls couple availability and latency; asynchronous messages decouple them and couple you to eventual consistency instead.</p>
+
+<h4>The availability multiplication</h4>
+<p>A synchronous dependency borrows the callee's availability for the duration of the request. If a page requires five services in sequence and each is up 99.9% of the time, the end-to-end success rate is at best 0.999<sup>5</sup>, about 99.5%: roughly three and a half hours of user-visible failure per month, from components each described as "three nines". Latency behaves the same way: the p99 of a chain is dominated by the slowest hop, and retries at each layer multiply the tail. This is the arithmetic that makes a synchronous chain a distributed single point of failure.</p>
+<p>Timeouts, fallbacks, bulkheads and circuit breakers reduce the damage, but they do not change the topology. They buy you a degraded response instead of a hang. The alternative is to remove the dependency from the request path: accept the command, persist it, answer <code>202 Accepted</code>, and do the work asynchronously. That converts a hard availability dependency into a queue, at the price of latency and consistency.</p>
+
+<h4>Choose by the question the caller is asking</h4>
+<table>
+<tr><th>Caller needs</th><th>Shape</th><th>Why</th></tr>
+<tr><td>A value to render now (read)</td><td>Synchronous</td><td>There is no answer without the dependency; use cache and fallback.</td></tr>
+<tr><td>To know a write was accepted</td><td>Sync accept, async complete</td><td><code>202</code> plus <code>Location</code> or a status resource.</td></tr>
+<tr><td>To know a write is durable</td><td>Synchronous to the owner</td><td>Only the owner can promise durability; don't fake it.</td></tr>
+<tr><td>To notify interested parties</td><td>Asynchronous event</td><td>Fan-out, no caller waiting, independent failure.</td></tr>
+<tr><td>Long-running work</td><td>Asynchronous job</td><td>Timeouts and retries belong to the job, not the request.</td></tr>
+</table>
+<p>Do not use asynchrony to hide a latency problem that a query or a cache could fix. The queue does not make the work faster; it moves the wait to the user's next refresh. Use it when the work is genuinely deferrable, when fan-out is needed, or when the callee's availability must not gate the caller's.</p>
+
+<h4>The bill for asynchronous communication</h4>
+<p>Every async hop adds a state machine the product must show: <em>pending</em>, <em>processing</em>, <em>complete</em>, <em>failed</em>. Delivery is usually at-least-once, so consumers must be idempotent, keyed by a business identifier rather than a message id, because the same business event may be republished. Ordering exists only per partition key, so per-customer order is achievable while global order is not. Poison messages need a dead-letter queue and an owner who drains it. Schema evolution needs compatibility rules, a registry and a deprecation policy. Debugging spans a gap where no stack trace exists, so trace links across producer and consumer are not optional.</p>
+<p>The transactional outbox is the standard fix for the worst failure: a database commit succeeds and the publish fails, so the event is lost forever. Write the event to an <code>outbox</code> table in the same local transaction as the state change, then relay it. The relay is at-least-once, which the consumer was already required to handle.</p>
+
+<h4>Timeouts, retries and retry storms</h4>
+<p>Every synchronous call needs a deadline derived from the caller's remaining budget, propagated downstream rather than reset at each hop. A call without a deadline is a thread or connection held forever. Retries multiply load exactly when the system is already failing: three attempts per hop across four hops is eighty-one requests for one user request. Retry only idempotent operations, with exponential backoff and jitter, inside a retry budget, and trip a circuit breaker when the failure rate stays high. A retry without jitter synchronises the herd into the next spike.</p>
+
+<div class="codeWrap"><pre><code>POST /orders HTTP/1.1
+Host: api.shop.example
+Content-Type: application/json
+Idempotency-Key: 0b5f6a2e-6f4b-4a3c-9d7e-2f1c9a8b7d61
+Prefer: respond-async
+
+{"sku":"SKU-42","qty":2}
+
+HTTP/1.1 202 Accepted
+Location: /orders/ord_8f2c
+Retry-After: 1</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- the outbox: state change and event commit atomically
+BEGIN;
+
+INSERT INTO orders (id, customer_id, total_cents, status)
+VALUES ('ord_8f2c', 'cus_17', 4999, 'pending');
+
+INSERT INTO outbox (topic, key, payload)
+VALUES ('order.created', 'ord_8f2c',
+        '{"order_id":"ord_8f2c","total_cents":4999}');
+
+COMMIT;
+
+-- relay worker: claim a batch, publish, delete. At-least-once by design.
+SELECT id, topic, key, payload
+FROM outbox
+ORDER BY id
+FOR UPDATE SKIP LOCKED
+LIMIT 100;</code></pre></div>
+
+<h3 id="ch10-discovery" data-toc>10.4 Service Discovery and Configuration</h3>
+<p class="topic-desc">Discovery answers "where is it and is it healthy"; configuration answers "what should it be". Both fail quietly, which is what makes them expensive.</p>
+
+<h4>Discovery: registry, DNS and health</h4>
+<p>There are two questions hidden in "discovery": which instances exist, and which of those should receive traffic. The first is a registry problem, solved by DNS, Consul, Eureka or Kubernetes EndpointSlices. The second is a health problem, solved by readiness signals that reflect the ability to serve, not merely the ability to start. A process that listens on a port but cannot reach its database is worse than one that is down, because it accepts work it will fail.</p>
+<p>In Kubernetes, a normal <code>Service</code> gets a stable ClusterIP and <code>kube-proxy</code> spreads connections across ready endpoints. A headless service (<code>clusterIP: None</code>) instead returns every ready pod IP from DNS, which is what clients that do their own load balancing need. Two classic production traps: DNS caching ignores short TTLs (some JVM and libc resolvers cache far longer than the record's TTL), and search-domain expansion with <code>ndots:5</code> makes a lookup of <code>catalog-api</code> try four wrong names before the right one, adding latency to every cold connection.</p>
+
+<h4>Configuration: three tiers, three lifetimes</h4>
+<p>Deploy-time configuration belongs in environment variables or mounted files, read once at start: it is immutable per release and trivial to reason about. Dynamic non-secret configuration (routing weights, feature flags, timeouts) belongs in a system with a watch API, an audit log and a rollback story, because someone will change it during an incident. Secrets belong in a secret manager, injected at runtime, never committed and never baked into an image.</p>
+<p>The safest default is immutable configuration plus a rolling restart. Dynamic reload is seductive and dangerous: partially applied configuration, a bad value that takes effect on all pods at once, and code paths that only exist after the third reload. If you need it, use a watch with validation, staged rollout, and a kill switch. Feature flags are configuration with a UI, and they deserve the same review, ownership and expiry as code. If your configuration file has conditionals and nested defaults, it is a programming language without tests.</p>
+
+<h4>Failure modes</h4>
+<p>The worst configuration bug is a missing key that silently falls back to a default, so the service starts healthy with the wrong database. Others: drift between environments because values are copied by hand; a config change that triggers every client to reconnect at once; endpoints that stay in rotation after a failed shutdown because readiness was removed too late; and secrets in environment variables that leak through crash dumps, child processes or <code>/proc</code>. Treat configuration as code: reviewed, versioned, validated at startup, and covered by a smoke test that asserts the effective values.</p>
+
+<div class="codeWrap"><pre><code>apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-api
+spec:
+  clusterIP: None          # headless: DNS returns every ready pod IP
+  selector:
+    app: catalog-api
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: catalog-api}
+  template:
+    metadata:
+      labels: {app: catalog-api}
+    spec:
+      containers:
+        - name: api
+          image: registry.example.com/catalog-api:1.42.0
+          ports:
+            - containerPort: 50051
+          readinessProbe:          # gates the endpoint; liveness would kill
+            grpc: {port: 50051}
+            periodSeconds: 5</code></pre></div>
+
+<div class="codeWrap"><pre><code>// Go: resolve every call through DNS and spread across all ready pods.
+// The default gRPC policy is pick_first, which pins a client to one pod.
+conn, err := grpc.NewClient(
+    "dns:///catalog-api.default.svc.cluster.local:50051",
+    grpc.WithTransportCredentials(insecure.NewCredentials()),
+    grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
+)
+if err != nil {
+    return nil, fmt.Errorf("dial catalog: %w", err)
+}
+defer conn.Close()</code></pre></div>
+
+<h3 id="ch10-gateway" data-toc>10.5 Gateways and Backends for Frontends</h3>
+<p class="topic-desc">A gateway is an edge concern; a BFF is a client concern. Mixing them produces a shared bottleneck with business logic inside.</p>
+
+<h4>What belongs at the edge</h4>
+<p>The edge gateway is the one place every external request passes through, so it should do the things that must happen exactly once there: TLS termination, host and path routing, authentication (validating tokens, not deciding permissions), coarse rate limits, request-size limits, WAF rules, canary weighting and access logs. It should not join data across domains, price an order, or encode a client's screen layout. Those are business decisions, and putting them in a shared component means every team queues behind the gateway's release.</p>
+<p>Distinguish north-south from east-west traffic. The edge gateway handles what comes from outside; service-to-service calls should use service discovery or a mesh, not route back through the public edge. Routing internal traffic through the ingress is a common accidental dependency: a gateway restart then takes down the whole mesh.</p>
+
+<h4>Why a BFF per client</h4>
+<p>A web app, a mobile app, a partner API and an internal console have different payload needs, latency budgets, authentication mechanisms and release cadences. A single general-purpose API forces the union of all their requirements and the slowest of all their release trains. A <strong>Backend for Frontend</strong> is a thin service owned by the client team that aggregates backend calls, shapes the payload for one client, and degrades gracefully when an optional dependency is slow.</p>
+<p>The BFF is allowed to know the client; it is not allowed to become the domain. Keep it to composition, translation and policy for that client, with no business invariants that other clients would need. The common failure is a BFF that grows a second copy of the checkout rules, and then diverges from the service that owns them.</p>
+
+<h4>Failure modes</h4>
+<p>The gateway sits on the critical path of every request, so its own p99 is your p99: capacity, connection pools and timeout configuration deserve the same review as the services behind it. Aggregation invites N+1 fan-out, so cap concurrency, set per-call deadlines derived from one overall budget, and use <code>allSettled</code>-style logic so one optional failure does not fail the page. A shared gateway configuration file becomes an organisational merge bottleneck as teams grow. And authenticating at the edge while trusting anything inside is how a compromised internal service becomes a full breach: the gateway proves who the caller is, and every service still authorises what they may do.</p>
+
+<div class="codeWrap"><pre><code># nginx: edge routing with a timeout and a rate limit
+limit_req_zone $binary_remote_addr zone=orders:10m rate=50r/s;
+
+upstream orders_api {
+    server orders-api:8080;
+    keepalive 32;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+
+    location /api/orders/ {
+        limit_req zone=orders burst=20 nodelay;
+        proxy_pass http://orders_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 500ms;
+        proxy_read_timeout 2s;          # shorter than the client's budget
+        proxy_next_upstream error timeout http_502;
+    }
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code>// bff/order-summary.ts - aggregate, degrade, never chain timeouts
+export async function orderSummary(orderId: string, signal: AbortSignal) {
+  const get = (path: string) =>
+    fetch(`${ORDERS_API}${path}`, { signal }).then((r) =&gt; {
+      if (!r.ok) throw new Error(`${path}: ${r.status}`);
+      return r.json();
+    });
+
+  const [order, shipment] = await Promise.allSettled([
+    get(`/orders/${orderId}`),             // required
+    get(`/shipments/by-order/${orderId}`), // optional
+  ]);
+
+  if (order.status === "rejected") throw new NotFound(orderId);
+
+  return {
+    order: order.value,
+    shipment: shipment.status === "fulfilled" ? shipment.value : null,
+    degraded: shipment.status === "rejected",
+  };
+}
+
+// route handler: one deadline for the whole aggregation
+router.get("/bff/orders/:id", async (req, res) =&gt; {
+  const signal = AbortSignal.timeout(400);
+  res.json(await orderSummary(req.params.id, signal));
+});</code></pre></div>
+
+<h3 id="ch10-ownership" data-toc>10.6 Data Ownership and Sagas</h3>
+<p class="topic-desc">Each fact has one writer, and a workflow that spans services is a saga with compensations, not a transaction.</p>
+
+<h4>One writer per fact</h4>
+<p>A shared database is the most common way a microservice architecture becomes a distributed monolith. It looks convenient: one connection string, joins that work, a single backup. It means one schema change can break three services, one team's query can lock another team's writes, and no service can change its storage without a cross-team migration. Ownership means each service has a schema it can migrate alone, and every other service reads its data through an API or a published event.</p>
+<p>"Database per service" is a consequence of ownership, not a goal in itself. If two services belong together, splitting the database does not fix the boundary. Duplicating data is fine when the source of truth is unambiguous: an order keeps the price and shipping address as they were at purchase, and does not chase the catalog or customer record afterwards.</p>
+
+<h4>Sagas: local transactions plus compensations</h4>
+<p>A business transaction that spans services cannot use one ACID transaction (two-phase commit exists, but it blocks, is fragile around coordinator failure, and couples availability across services). A <strong>saga</strong> is a sequence of local transactions, each publishing an event or invoking the next step, with a compensating action for every step that must be undone if a later step fails. Compensations are semantic, not physical: you refund a payment, you do not un-send it; you cancel a reservation, you do not un-reserve the time the customer waited.</p>
+<table>
+<tr><th>Shape</th><th>Control</th><th>Best for</th><th>Cost</th></tr>
+<tr><td>Orchestration</td><td>A coordinator holds the state machine</td><td>Complex flows, visibility, retries</td><td>Coordinator is another service to build and operate</td></tr>
+<tr><td>Choreography</td><td>Services react to each other's events</td><td>Short flows, loose coupling</td><td>Hard to see the whole flow; cycles and event soup</td></tr>
+</table>
+<p>Every step must be idempotent, because it will be retried. Every saga must be durable, because the process that runs it will restart mid-flight. The pivot step is the point after which you switch from "undo backward" to "retry forward": once a payment has been captured, compensating is a refund, not an abort.</p>
+
+<h4>The isolation problem</h4>
+<p>ACID gives isolation; sagas do not. Intermediate state is visible to everyone else: an order that is partly paid, a seat that is reserved but not ticketed. That produces classic anomalies in new clothes: dirty reads of uncommitted business state, lost updates when two sagas touch the same entity, and fuzzy reads when one saga re-reads something another is changing.</p>
+<p>The countermeasures are business-level: a <strong>semantic lock</strong> (mark the row <code>PENDING</code> so no one else acts on it), optimistic version checks, reservations with an expiry, commutative updates that can be applied in any order, and a final re-read before commit. Choose based on the anomaly you cannot tolerate, and write it down. "It's eventually consistent" is not a design; "the seat is held for ten minutes and the hold is visible" is.</p>
+
+<h4>Failure modes</h4>
+<p>Compensation can fail, so it needs retries and, ultimately, a manual queue with an owner: never drop it. Timeouts are ambiguous, because a payment call may have succeeded with the response lost, so retry with the same idempotency key and query before assuming failure. Duplicate messages need a dedup table keyed by the business id. Ordering exists only per aggregate key. And the saga log is the source of truth: a worker that keeps state in memory loses the workflow on every deploy.</p>
+
+<div class="codeWrap"><pre><code>-- a durable saga log; the worker is stateless
+CREATE TABLE saga (
+  id           uuid PRIMARY KEY,
+  type         text NOT NULL,
+  state        jsonb NOT NULL,
+  step         text NOT NULL,
+  attempts     int NOT NULL DEFAULT 0,
+  next_attempt timestamptz NOT NULL DEFAULT now(),
+  status       text NOT NULL
+               CHECK (status IN ('running', 'compensating', 'done', 'failed'))
+);
+
+-- claim work: one worker per saga, no distributed lock required
+SELECT id, type, state, step
+FROM saga
+WHERE status IN ('running', 'compensating')
+  AND next_attempt &lt;= now()
+ORDER BY next_attempt
+FOR UPDATE SKIP LOCKED
+LIMIT 10;</code></pre></div>
+
+<div class="codeWrap"><pre><code>// orchestration with explicit compensation and idempotency keys
+async function placeOrder(cmd: PlaceOrder): Promise&lt;OrderId&gt; {
+  const reservation = await inventory.reserve(cmd.items, {
+    idempotencyKey: `reserve:${cmd.orderId}`,
+  });
+
+  let payment: Payment | undefined;
+  try {
+    payment = await payments.charge({
+      idempotencyKey: `charge:${cmd.orderId}`,
+      amount: cmd.total,
+    });
+    await orders.markConfirmed(cmd.orderId, payment.id);
+    return cmd.orderId;
+  } catch (err) {
+    // compensation must itself be retried and recorded, never fire-and-forget
+    await inventory.release(reservation.id, {
+      idempotencyKey: `release:${cmd.orderId}`,
+    });
+    if (payment) {
+      await payments.refund(payment.id, { idempotencyKey: `refund:${cmd.orderId}` });
+    }
+    throw err;
+  }
+}</code></pre></div>
+
+<h3 id="ch10-platform" data-toc>10.7 Platform Cost and Anti-Patterns</h3>
+<p class="topic-desc">Every service is a permanent operational liability. Count the tax before you split, and merge back when the boundary stops paying.</p>
+
+<h4>The per-service tax</h4>
+<p>The fixed cost of a service does not shrink with the service's size. Each one needs a repository and pipeline, a base image and dependency upgrades, manifests and a deployment mechanism, TLS and DNS, a database with backups, dashboards, alerts, an SLO, a runbook, an on-call owner, a security review and documentation. A service with a hundred lines of code still needs all of it, and the platform team that provides it is a real team with a real budget.</p>
+<p>This is why "we'll split it later" is often the right answer even in organisations that can afford distribution: the split is cheap, the ownership is not. Estimate the steady-state cost in engineer-days per month before the first extraction, not after. A rough planning number is that a small team can own a handful of services well, and past that the platform work becomes a second product. The exact number depends on how much of the path is automated, which is precisely what platform engineering is for.</p>
+
+<h4>Anti-pattern catalog</h4>
+<table>
+<tr><th>Anti-pattern</th><th>Symptom</th><th>Fix</th></tr>
+<tr><td>Distributed monolith</td><td>Lockstep releases, shared DB, one team</td><td>Merge or finish the split</td></tr>
+<tr><td>Shared database</td><td>Cross-team migrations and locks</td><td>Own the schema; API or events</td></tr>
+<tr><td>Nano-service</td><td>One CRUD endpoint per deployable</td><td>Join by aggregate and capability</td></tr>
+<tr><td>Chatty chain</td><td>p99 grows with hop count</td><td>Coarser boundary, batching, async</td></tr>
+<tr><td>Cyclic dependency</td><td>A and B time out together</td><td>Extract the shared concept or merge</td></tr>
+<tr><td>Event soup</td><td>Nobody knows who consumes what</td><td>Schema registry, ownership, catalog</td></tr>
+<tr><td>Gateway business logic</td><td>Every change queues behind one team</td><td>Keep the edge thin; move rules inward</td></tr>
+<tr><td>Resume-driven design</td><td>Tech chosen before the force</td><td>Write the ADR with the requirement</td></tr>
+</table>
+
+<h4>Platform engineering and golden paths</h4>
+<p>The alternative to heroics is a paved road: a service template that generates the repository, CI, container build, metrics, logs, tracing, dashboard, alert, SLO and runbook stub, plus a catalog entry naming an owner. Teams then spend their time on the domain and not on re-solving certificate rotation. The platform is a product with users, and its success metric is how long it takes a new service to reach production safely, not how many tools it exposes.</p>
+
+<h4>When to merge back</h4>
+<p>If two services share a database, always deploy together, are owned by the same team, and one's outage always takes the other down, they are one service with two deployment manifests. Merge them. Consolidation is an engineering decision, not a walk of shame; the goal is the smallest number of deployment units that satisfies the real forces. Keep the seams inside the merged codebase as modules so that a later extraction, with a genuine reason, remains possible.</p>
+
+<div class="codeWrap"><pre><code>apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: checkout-api
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+spec:
+  type: service
+  lifecycle: production
+  owner: team-payments
+  system: checkout
+  dependsOn:
+    - component:inventory-api
+    - component:payments-api
+    - resource:orders-db</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch11-observability" data-toc>11 &middot; Day 11: Observability and Monitoring</h2>
+<p class="topic-desc">A distributed system fails in places you cannot see, one request at a time. This day is about making it answerable: the signals worth paying for, the questions they can answer, and the alerts that wake someone only when a human decision is actually required.</p>
+
+<h3 id="ch11-pillars" data-toc>11.1 The Pillars of Observability</h3>
+<p class="topic-desc">Metrics, logs and traces are three data shapes with three different costs; observability is what you can answer by joining them.</p>
+
+<h4>Each signal answers a different question</h4>
+<p><strong>Metrics</strong> are aggregated numeric time series. They are cheap per sample, bounded by their labels, and excellent at answering "is something wrong, how big is it, and since when". They are terrible at explaining a single request, because the individual request has been averaged away. <strong>Logs</strong> are discrete events with detail: what happened in this one case, with this payload, for this user. They are rich and expensive, and their cost grows with traffic and fields. <strong>Traces</strong> are causal trees of spans across processes: where the time went, which dependency failed, what the caller was waiting on. They are sampled, per-request, and the only signal that preserves the shape of a request across service boundaries.</p>
+<table>
+<tr><th>Signal</th><th>Answers</th><th>Cost driver</th><th>Typical retention</th></tr>
+<tr><td>Metrics</td><td>Is it broken? How much? Since when?</td><td>Active series (cardinality)</td><td>13 months, downsampled</td></tr>
+<tr><td>Logs</td><td>What exactly happened in this case?</td><td>Bytes ingested and indexed</td><td>7-30 days hot, archive after</td></tr>
+<tr><td>Traces</td><td>Where did the time go across services?</td><td>Spans per second, sample rate</td><td>7-14 days</td></tr>
+</table>
+
+<h4>Pillars are a data model, not a strategy</h4>
+<p>Observability is the ability to answer a new question about your system without shipping new code or waiting for a deploy. Having three tools does not give you that; correlation does. A metric shows a spike, an exemplar carries the trace id of a slow sample, the trace shows the failing span, and the log line inside that span carries the error and the request id. That chain is the product. If each signal lives in a different tool with no shared identifiers, you have three silos and a manual archaeology project.</p>
+<p>The hard case is the unknown unknown: the question nobody anticipated. Pre-built dashboards cannot answer it. What can is high-cardinality context captured at the time of the event, kept cheap enough to afford, so you can slice by tenant, route, version or dependency after the fact. This is the argument for wide structured events and for resource attributes on everything, and the argument against reducing telemetry to a fixed set of counters.</p>
+
+<h4>Cost and retention by signal</h4>
+<p>Metrics are cheap to store and ruinous to mislabel: one unbounded label can create millions of series and take down the scrape target and the server together. Logs are usually the largest bill, because volume grows with traffic while the value of any given line is low; sample, redact and tier them. Traces are governed by sampling, and the right default is to keep a small baseline plus every error and every slow outlier. Decide the budget per signal before the bill teaches you.</p>
+
+<h4>The minimum for a new service</h4>
+<p>Before launch, a service should have RED metrics (rate, errors, duration), JSON logs carrying trace and span ids, W3C context propagation, traces at a sample rate, one dashboard, one SLO with an alert, and one runbook. That is not gold-plating; it is the cost of being able to tell, during the first incident, whether the service is the cause or the victim. Adding it after the outage is always slower.</p>
+
+<div class="codeWrap"><pre><code># W3C Trace Context travels in one header; every pillar can join on trace_id
+curl -s https://api.shop.example/orders/ord_8f2c \
+  -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'</code></pre></div>
+
+<h3 id="ch11-metrics" data-toc>11.2 Metrics That Matter</h3>
+<p class="topic-desc">Metrics are cheap to store and expensive to get wrong; cardinality and aggregation are the two traps.</p>
+
+<h4>Frameworks: RED, USE and golden signals</h4>
+<p>Three frameworks cover almost everything, and they apply to different layers. <strong>RED</strong> (rate, errors, duration) fits request-driven services: it describes what users experience from the service. <strong>USE</strong> (utilisation, saturation, errors) fits resources: CPU, memory, connection pools, disk, queue depth. The <strong>four golden signals</strong> (latency, traffic, errors, saturation) are the user-facing summary that sits above both. Use RED for every service, USE for every finite resource, and golden signals on the top-level dashboard. Measuring everything else is how a metrics bill grows without improving a single decision.</p>
+
+<h4>Percentiles and the aggregation trap</h4>
+<p>Only histograms can be aggregated across instances. A summary computes quantiles inside each process and exports them as opaque numbers; averaging those numbers is mathematically meaningless, and taking the max is only slightly less wrong. A histogram exports cumulative buckets tagged by <code>le</code>, so the server can sum buckets across pods and then compute the quantile once over the combined distribution. That is why <code>histogram_quantile</code> must wrap a <code>sum by (le)</code>, and why a per-pod p99 averaged over ten pods is not the fleet p99.</p>
+<p>Two more traps: with low traffic a p99 is one or two requests, so it flaps and should not page anyone; and latency measured at the server excludes queueing and the client's own wait, while latency measured at the client includes a network you may not control. Keep both, alert on the client-side SLO, and use the server-side one for diagnosis. Native histograms in Prometheus 3.x remove most bucket-design pain, but they do not remove the aggregation rules.</p>
+
+<h4>Cardinality is the budget</h4>
+<p>Every distinct combination of label values is a time series, and the product of the values is what you actually pay. A metric with 20 routes, 5 status classes and 10 pods is 1,000 series; add a <code>user_id</code> and it is millions. Never label with user id, request id, raw URL, session, error message or full SQL. Use route templates, status classes and bounded enums. Recording rules that pre-aggregate expensive queries are the other half of the budget. Cardinality explosions usually announce themselves as a slow scrape, then a gap in the graph, then an out-of-memory kill.</p>
+
+<h4>Alert on symptoms, not causes</h4>
+<p>Page on the thing users feel: the error ratio or the SLO burn rate. Use saturation alerts as tickets or as a second-stage page when they predict the symptom. A CPU alert at 80% is usually noise, because a service at 80% CPU may be perfectly healthy and one at 30% may be timing out on a lock. Cause-based paging multiplies pages during an incident, and every extra page makes the next incident harder to read.</p>
+
+<div class="codeWrap"><pre><code># PromQL - RED from a request counter and a latency histogram
+sum(rate(http_requests_total{job="checkout"}[5m]))
+
+sum(rate(http_requests_total{job="checkout", status=~"5.."}[5m]))
+  /
+sum(rate(http_requests_total{job="checkout"}[5m]))
+
+histogram_quantile(
+  0.99,
+  sum by (le) (rate(http_request_duration_seconds_bucket{job="checkout"}[5m]))
+)</code></pre></div>
+
+<div class="codeWrap"><pre><code># BAD: unbounded labels - one series per user, URL and error string
+http_requests_total{user_id="48321", path="/orders/8f2c?utm=email", error="timeout after 3000ms"}
+
+# GOOD: bounded labels - identity stays in logs and traces
+http_requests_total{route="/orders/:id", method="GET", status_class="2xx"}</code></pre></div>
+
+<h3 id="ch11-logs" data-toc>11.3 Structured Logs</h3>
+<p class="topic-desc">A log line is an event with a schema; if you cannot query it by field, it is a message, not observability.</p>
+
+<h4>Structured events, not sentences</h4>
+<p>A log message like <code>User 48321 failed to pay order 8f2c after 3s</code> contains three facts and zero queryable fields. The same event as JSON carries <code>user_id</code>, <code>order_id</code>, <code>duration_ms</code> and a stable <code>msg</code>, and can be grouped, filtered and joined without a regex that breaks on the next wording change. Emit one object per line, with keys that never change meaning, timestamps in UTC ISO 8601, and the service name, version and environment on every record. Follow the OpenTelemetry semantic conventions where they exist (<code>trace_id</code>, <code>span_id</code>, <code>http.response.status_code</code>) so your fields match your traces.</p>
+
+<h4>Schema, redaction and retention</h4>
+<p>Write the field list down and treat it as an API. Redact at the producer, not in the pipeline, because the pipeline is a second place that can be misconfigured and the raw value has already crossed the network. Hash identifiers you need to correlate but must not expose; never log tokens, passwords, full card numbers or raw request bodies. Multi-line stack traces belong in a structured exception field, not as extra lines that break one-event-per-line parsing. Then tier retention: errors and audit events long, debug short, and archive to object storage instead of paying hot-index prices forever.</p>
+
+<h4>Levels are a contract</h4>
+<p><code>DEBUG</code> is off in production unless sampled. <code>INFO</code> records business events worth keeping ("order confirmed"), not every function entry. <code>WARN</code> is degraded but handled: a retry succeeded, a fallback was used. <code>ERROR</code> is a request that failed and needs attention. <code>FATAL</code> means the process cannot continue. Two anti-patterns are common: log-and-throw, which produces one error per layer for one failure, and logging every retry at ERROR, which turns a transient dependency blip into a page. Log once, at the boundary, with the context needed to act.</p>
+
+<h4>Query, don't grep</h4>
+<p>Once logs are structured, they are a dataset: filter with <code>jq</code> locally, LogQL or KQL in the aggregation system, and join on <code>trace_id</code> when a metric or trace points you at a request. The anti-pattern is using logs as a database: expensive scans for numbers that a metric should have carried, or dashboards built on regex over free text that break whenever someone edits a message. If you find yourself searching for the same field every week, promote it to a metric.</p>
+
+<div class="codeWrap"><pre><code># jsonlog.py - one JSON object per line, trace context included
+import json
+import logging
+import sys
+import time
+
+class JsonFormatter(logging.Formatter):
+    def format(self, r: logging.LogRecord) -&gt; str:
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(r.created)) + "Z",
+            "level": r.levelname.lower(),
+            "service": "checkout",
+            "logger": r.name,
+            "msg": r.getMessage(),
+        }
+        for key in ("trace_id", "span_id", "request_id", "duration_ms"):
+            if value := getattr(r, key, None):
+                rec[key] = value
+        if r.exc_info:
+            rec["exc"] = self.formatException(r.exc_info)
+        return json.dumps(rec, separators=(",", ":"))
+
+log = logging.getLogger("checkout")
+handler = logging.StreamHandler(sys.stdout)
+handler.setFormatter(JsonFormatter())
+log.addHandler(handler)
+log.setLevel(logging.INFO)
+
+log.info("order confirmed", extra={"trace_id": "4bf92f35", "duration_ms": 42})</code></pre></div>
+
+<div class="codeWrap"><pre><code># error events, slowest first, with the trace to open next
+jq -r 'select(.level == "error" and .duration_ms > 500)
+       | [.ts, .route, .duration_ms, .trace_id] | @tsv' checkout.log |
+  sort -k3 -nr | head -20</code></pre></div>
+
+<h3 id="ch11-tracing" data-toc>11.4 Distributed Tracing</h3>
+<p class="topic-desc">A trace is the only signal that preserves causality across services; propagation is where it usually breaks.</p>
+
+<h4>Spans, context and propagation</h4>
+<p>A trace is a tree of spans sharing one <code>trace_id</code>. Each span has its own <code>span_id</code>, a parent, a start and end time, attributes, events and a status. The W3C <code>traceparent</code> header carries the version, the trace id, the parent span id and flags; <code>tracestate</code> carries vendor data. Propagation must happen at every boundary: HTTP clients and servers, gRPC metadata, message headers, and any thread or async context switch inside the process. <strong>Baggage</strong> is a separate header for business context and should be used sparingly: it travels everywhere, grows every hop, and is an easy way to leak personal data into third-party systems.</p>
+
+<h4>Sampling: head versus tail</h4>
+<p>Head sampling decides at the start of a request, inside the SDK. It is cheap and stateless, and it cannot know that this request will fail five seconds later. Parent-based head sampling keeps whole traces rather than random spans, and a 10% baseline is usually plenty. <strong>Tail sampling</strong> buffers the whole trace and decides after it finishes, so it can keep 100% of errors and slow requests plus 5% of everything else. It costs memory and requires every span of a trace to reach the same collector instance, which means a load-balancing exporter in front when you scale. Choose tail sampling when debugging value exceeds infrastructure cost, which for most production systems it does.</p>
+
+<h4>Instrument boundaries, not every function</h4>
+<p>Spans at service boundaries give you the request shape: inbound server, outbound client, database call, queue produce and consume, external API. Auto-instrumentation covers frameworks and drivers; manual spans are for domain operations worth naming. Keep span names low-cardinality: <code>GET /orders/:id</code>, never the raw path with an id in it. Attributes must be bounded too, or the tracing backend becomes the cardinality victim that metrics avoided. Record exceptions as span events and set the status; a span that says "OK" over a failed request is worse than no span.</p>
+
+<h4>Reading a trace and the failure modes</h4>
+<p>Read a trace for the critical path, not for the total: the sum of all span durations double-counts parallel work. Look at self time (span duration minus children), gaps (queueing or network), and fan-out (one slow dependency multiplied by N parallel calls). The most common instrumentation bug is a broken context in a thread pool, an async task, a queue consumer or a cron job, which produces a trace that ends at the boundary and a new one that starts after it. Use span links for batch or fan-in work. Also expect clock skew across hosts: parent-child ordering comes from context, not from timestamps.</p>
+
+<div class="codeWrap"><pre><code># producer and consumer: carry the trace across the queue
+from opentelemetry import propagate, trace
+from opentelemetry.trace import SpanKind
+
+tracer = trace.get_tracer("orders")
+
+def publish(order):
+    with tracer.start_as_current_span("order.created publish",
+                                      kind=SpanKind.PRODUCER) as span:
+        headers = {}
+        propagate.inject(headers)          # traceparent + tracestate
+        span.set_attribute("messaging.destination.name", "order.created")
+        broker.publish("order.created", order.json(), headers=headers)
+
+def on_message(msg):
+    ctx = propagate.extract(msg.headers)    # continue the producer's trace
+    with tracer.start_as_current_span(
+        "order.created process", context=ctx, kind=SpanKind.CONSUMER
+    ) as span:
+        span.set_attribute("messaging.destination.name", "order.created")
+        handle(msg.body)</code></pre></div>
+
+<h3 id="ch11-slos" data-toc>11.5 SLIs, SLOs, Error Budgets and Alerts</h3>
+<p class="topic-desc">An SLO turns reliability into a number you can spend; burn-rate alerts are how you spend it without paging on noise.</p>
+
+<h4>The SLI is a ratio</h4>
+<p>A service-level indicator is a ratio of good events to valid events, measured as close to the user as possible. Availability: successful requests over all valid requests. Latency: requests faster than a threshold over all requests. Quality: searches with a click, messages delivered, jobs completed within an age. Define "valid" explicitly: do you count client 4xx errors (usually not), health checks (usually not), or requests from a broken client retrying forever (probably yes, bounded by rate limiting)? Write down the source (load balancer, application, synthetic probe) and the window (rolling 28 days is less gameable than a calendar month) because a changing definition is a changing SLO.</p>
+
+<h4>Error-budget arithmetic</h4>
+<p>The error budget is <code>1 - SLO</code> over the window, and it is the only honest way to talk about the cost of a feature freeze. For a 30-day window (43,200 minutes):</p>
+<table>
+<tr><th>SLO</th><th>Downtime per 30 days</th><th>What it implies</th></tr>
+<tr><td>99%</td><td>7h 12m</td><td>Two nines: internal tools, batch systems</td></tr>
+<tr><td>99.9%</td><td>43m 12s</td><td>Three nines: a typical commercial API</td></tr>
+<tr><td>99.95%</td><td>21m 36s</td><td>Higher value, multi-AZ required</td></tr>
+<tr><td>99.99%</td><td>4m 19s</td><td>Four nines: payments, global redundancy</td></tr>
+</table>
+<p>An SLO is internal and should be stricter than the SLA you sign, because the SLA is a contract with money attached and you need margin before you breach it. Never set 100%: it forbids every deploy, every dependency failure and every experiment. The budget needs a policy agreed in advance: when it is exhausted, either slow feature work and pay down reliability debt, or explicitly accept the risk and reset the target. The worst outcome is an exhausted budget that changes nothing.</p>
+
+<h4>Multi-window, multi-burn-rate alerts</h4>
+<p>Alerting on a raw error rate is noisy at low traffic and slow at high traffic. A burn rate normalises the error rate by the budget: <code>burn = error_rate / (1 - SLO)</code>. A 14.4x burn consumes 2% of a 30-day budget in one hour, which is a page; 6x over six hours consumes 5%, which is a page or a high-priority ticket; 1x over three days is a ticket. Use two windows per alert: a long one for detection and a short one to confirm it is still happening, so the alert resets quickly after mitigation. This is the standard SRE workbook structure, and it survives both a brief spike and a slow leak.</p>
+
+<h4>Choosing and maintaining targets</h4>
+<p>Start from a measured baseline, then tighten deliberately. A handful of user-journey SLOs beats an SLO per endpoint: "checkout succeeds" is meaningful, "GET /health returns 200" is not. Dependencies compose, so a 99.9% checkout that needs a 99.9% payments service cannot reach its target unless it degrades when payments is slow. Every alert must be actionable, urgent and require a human: if a robot can fix it, automate it; if nobody would act at 3 a.m., it is a ticket. Every page needs an owner and a runbook, and every incident should end with a question about which SLO or alert did not catch it.</p>
+
+<div class="codeWrap"><pre><code># PromQL - burn rate for a 99.9% availability SLO
+(
+  sum(rate(http_requests_total{job="checkout", status=~"5.."}[1h]))
+  /
+  sum(rate(http_requests_total{job="checkout"}[1h]))
+) / (1 - 0.999)</code></pre></div>
+
+<div class="codeWrap"><pre><code>groups:
+  - name: checkout-slo
+    rules:
+      - alert: CheckoutAvailabilityFastBurn
+        expr: |
+          (job:slo_error_ratio:rate1h{job="checkout"} > 0.0144)
+          and
+          (job:slo_error_ratio:rate5m{job="checkout"} > 0.0144)
+        for: 2m
+        labels:
+          severity: page
+          slo: checkout-availability-99.9
+        annotations:
+          summary: "checkout is burning 14.4x its availability budget"
+          runbook_url: "https://runbooks.example.com/checkout/availability"</code></pre></div>
+
+<h3 id="ch11-dashboards-runbooks" data-toc>11.6 Dashboards and Runbooks</h3>
+<p class="topic-desc">A dashboard exists to answer one question in ten seconds; a runbook exists to be followed by a tired person at 3 a.m.</p>
+
+<h4>Dashboard hierarchy</h4>
+<p>Three screens, in order. The <strong>service overview</strong> is what on-call opens first: SLO burn, RED metrics, deploy markers, and the saturation of the resources the service depends on. The <strong>dependency view</strong> shows errors and latency per downstream service and per database, because most incidents are inherited. The <strong>resource view</strong> shows CPU, memory, connections, queue depth and restarts, for when the first two point at capacity. Every row should answer one question, with the most important row top-left, and the same units and time range throughout.
+
+<h4>Design rules</h4>
+<p>Prefer one graph with a threshold over ten graphs without one. Align time ranges and annotate deploys, incidents and config changes, because the first question in any incident is "what changed". Use heatmaps for latency distributions instead of a stack of percentile lines, and exemplars to jump from a slow bucket to a trace. Avoid average latency (it hides the tail), stacked graphs of unrelated series, legends with unbounded label values, and dashboards with forty panels that nobody reads. A panel nobody has looked at in a quarter should be deleted, not preserved.</p>
+
+<h4>Runbooks that work under stress</h4>
+<p>A runbook is an algorithm for a person under pressure: symptom, impact, diagnosis with copy-pasteable commands, mitigation with safe actions, verification, escalation. Write it for someone who did not build the service and has been awake for twenty hours. Test it in a game day, because an untested runbook is a hypothesis. Keep it next to the code and link it from the alert, so it cannot drift more than one commit away. Automate the safe mitigations (rollback, feature-flag off, scale up) behind guardrails, and leave the judgment calls manual.</p>
+
+<h4>Rot and review</h4>
+<p>Dashboards and runbooks decay silently: a metric is renamed, a deploy command changes, a dependency is removed. The only reliable maintenance trigger is the incident itself. After every incident, ask what the dashboard failed to show and what the runbook got wrong, and fix both in the same pull request as the code fix. Assign an owner to each dashboard and runbook, and delete what has no owner.</p>
+
+<div class="codeWrap"><pre><code># Checkout availability burn
+
+**Symptom** `CheckoutAvailabilityFastBurn` pages: 5xx ratio above 1.44% for 1h.
+
+**Impact** New orders fail. Existing orders, refunds and the catalog are unaffected.
+
+**Diagnose**
+1. Open the checkout overview dashboard: error ratio, p99, deploy marker.
+2. Group 5xx by `route` and by `dependency`.
+3. If errors started within 15 min of a deploy, roll back first and investigate after.
+
+**Mitigate**
+- Bad release: `kubectl rollout undo deploy/checkout -n prod`
+- Dependency down: enable the degraded path `checkout.payments.degraded=true`
+- Traffic spike: raise the HPA maximum from 40 to 60
+
+**Verify** Error ratio below 0.1% for 15 min; the burn alert resolves.
+
+**Escalate** #team-payments if not mitigated within 20 minutes.</code></pre></div>
+
+<div class="codeWrap"><pre><code># the first three facts to establish during a checkout 5xx spike
+kubectl -n prod rollout history deploy/checkout | tail -5
+kubectl -n prod logs -l app=checkout --since=10m |
+  jq -r 'select(.level=="error") | [.route, .dependency, .msg] | @tsv' |
+  sort | uniq -c | sort -rn | head
+kubectl -n prod top pods -l app=checkout</code></pre></div>
+
+<h3 id="ch11-otel" data-toc>11.7 Instrumenting with OpenTelemetry</h3>
+<p class="topic-desc">OpenTelemetry is the wire format and the SDK, not a backend; get resource attributes and collector topology right once and you can change vendors later.</p>
+
+<h4>API, SDK and collector</h4>
+<p>The <strong>API</strong> is what your code calls: a tracer, a meter, a logger. The <strong>SDK</strong> is the implementation and its configuration: sampling, processors, exporters. The <strong>collector</strong> is a separate process that receives, processes and exports telemetry over OTLP. Instrument against the API, configure the SDK in one place, and let the collector own routing and sampling. Resource attributes describe the entity that emitted the telemetry (<code>service.name</code>, <code>service.version</code>, <code>deployment.environment.name</code>, Kubernetes pod and namespace); span attributes describe the operation. Putting resource data on every span is both wasteful and inconsistent when one of them is missing.</p>
+
+<h4>Collector topology</h4>
+<p>Run an <strong>agent</strong> close to the workloads (a DaemonSet, or a sidecar when isolation matters) to receive OTLP, add Kubernetes attributes, and batch. Run a <strong>gateway</strong> behind it for tail sampling, redaction, fan-out to multiple backends, and credentials the workloads should not hold. Two rules keep the pipeline stable: <code>memory_limiter</code> goes first so the collector sheds load before it buffers, and <code>batch</code> goes last so exports are efficient. Enable the sending queue and retries, and monitor the collector itself: a dropped-span counter nobody watches is how observability silently disappears.</p>
+
+<h4>Sampling and cost control</h4>
+<p>Do head sampling in the SDK (parent-based, 5-10% baseline) and tail sampling at the gateway (100% of errors and slow traces, a baseline percentage of the rest). Metrics are not sampled, so their cost is cardinality; logs are filtered and tiered. Set limits on span attributes and event counts, and drop noisy instrumentation (health checks, static assets) at the collector rather than in every service. Keep the sampling decision in one place per trace, or you get half-traces that are worse than none.</p>
+
+<h4>Rollout order</h4>
+<p>Set resource attributes and semantic conventions first, because everything downstream depends on them. Then traces with auto-instrumentation, then manual spans at the boundaries that matter, then RED metrics, then logs through the collector. Canary one service, verify a complete trace in the backend, and only then roll out. Keep the instrumentation in a single module imported before the application starts, so there is exactly one place that configures it and no library initialises before it.</p>
+
+<div class="codeWrap"><pre><code>receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 0.0.0.0:4317}
+      http: {endpoint: 0.0.0.0:4318}
+
+processors:
+  memory_limiter:            # first: shed before buffering
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+  k8sattributes:
+    auth_type: serviceAccount
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.pod.name
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 100000
+    expected_new_traces_per_sec: 2000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: 500}
+      - name: baseline
+        type: probabilistic
+        probabilistic: {sampling_percentage: 10}
+  batch:                     # last: one export per batch
+    timeout: 5s
+    send_batch_size: 8192
+
+exporters:
+  otlphttp:
+    endpoint: https://otlp.example.com
+    compression: gzip
+    retry_on_failure: {enabled: true}
+    sending_queue: {enabled: true, queue_size: 5000}
+
+extensions:
+  health_check: {endpoint: 0.0.0.0:13133}
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, tail_sampling, batch]
+      exporters: [otlphttp]</code></pre></div>
+
+<div class="codeWrap"><pre><code>// instrumentation.ts - import before the application, configure once
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import { ParentBasedSampler, TraceIdRatioBasedSampler } from '@opentelemetry/sdk-trace-base';
+
+const sdk = new NodeSDK({
+  resource: resourceFromAttributes({
+    'service.name': 'checkout-api',
+    'service.version': '1.42.0',
+    'deployment.environment.name': 'prod',
+  }),
+  sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(0.1) }),
+  traceExporter: new OTLPTraceExporter({ url: 'http://otel-agent:4318/v1/traces' }),
+  instrumentations: [getNodeAutoInstrumentations()],
+});
+
+sdk.start();
+
+process.on('SIGTERM', () =&gt; {
+  sdk.shutdown().finally(() =&gt; process.exit(0));
+});
+
+// run with: node --import ./instrumentation.js app.js</code></pre></div>
+</section>

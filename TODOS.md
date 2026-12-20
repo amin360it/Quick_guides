@@ -12,6 +12,14 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-20 - System Design Mastery guide from the 21-day curriculum PDF (completed 2026-12-20)**
+  - [x] Outlined the source into 25 chapters (21 days + orientation + 3 appendices), 177 nested `h3` topics and 266 code samples.
+  - [x] Authored nine fragments in `build/newguides/ssd-0*.html`, assembled by `build/tmp/ssd-assemble.js` (asserts chapter order, id uniqueness, h4 coverage and codeWrap balance).
+  - [x] `agent_scripts/finalize-guide.js --fragment build/newguides/ssd.main.html --write` built the SEO head, sidebar, 25 `ch-toc` blocks and the band: **25 chapters &middot; 202 topics &middot; 266 code samples**.
+  - [x] Wired `system-design-mastery.html` into `assets/shell.js` (catalog + icon), `index.html` card, `topics.html` tree, `sitemap.xml` and `searchindex.json`; every count resynced from disk by `build-topics.js` / `fix-index-counts.js` (160 guides, 2,802 chapters, 16,718 topics, 26,512 code samples, 59.9 MB).
+  - [x] `AGENTS.md` File Index regenerated from disk; present-tense library totals updated to 162 pages / 160 guides.
+  - [x] Verified: `check-guide.js` OK &middot; 160/160 `run-all-guides.js` &middot; `audit-chtoc` 0 &middot; `audit-a11y` all OK &middot; `check-links` 44,443 links, 0 broken &middot; `check-modes4` 0 &middot; `audit-quotes` 0 &middot; `check-codeesc` 266 blocks, 0 defects &middot; `verify-wiring` all five surfaces.
+
 - [x] **2026-12-19 - Saved pages drawer for favorites (completed 2026-12-19)**
   - [x] `assets/shell.js`: the header star (`#favBtn`) now opens a right-side Saved drawer (`#favDrawer` + scrim) built by the shell on every page. The drawer carries the save/remove toggle for the section under the header (`#favToggle`), the saved links as a compact one-line list (icon remove, count, Clear all), and `favorites.html` keeps its full list from the same `amin360it-favs` key. The star exposes `aria-haspopup="dialog"` / `aria-expanded` and `data-saved` for its filled state; Escape, the scrim, the close button and a link click all dismiss it, with focus returned to the star.
   - [x] `assets/shell.css`: drawer, scrim, toggle and compact-row styles, all from tokens, 44px remove targets, and `.fav-drawer-list` added to both scrollbar engine groups.

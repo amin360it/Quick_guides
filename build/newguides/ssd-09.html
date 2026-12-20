@@ -1,0 +1,1218 @@
+<section class="chapter">
+<h2 id="ch21-capstone" data-toc>21 &middot; Day 21: Capstone - Scalable E-Commerce Platform</h2>
+<p class="topic-desc">The capstone is the whole guide in one system: a marketplace storefront whose browse path must be fast, whose checkout must be correct, and whose flash sales must not take it down. Every section is a decision with a number, a failure mode and an owner behind it.</p>
+
+<h3 id="ch21-requirements" data-toc>21.1 Requirements and Constraints</h3>
+<p class="topic-desc">A design brief is only useful if it is falsifiable. This one states who the system serves, what each journey must promise, and which constraints remove whole classes of solution before the first diagram is drawn.</p>
+
+<h4>Three user populations, three kinds of correctness</h4>
+<p>Customers, sellers and operators all use the same platform but they do not need the same thing from it. A customer can tolerate a price that is a minute stale while browsing; she cannot tolerate being charged a different price than the one shown at checkout. A seller editing stock needs an auditable history, because "who set this SKU to zero" becomes a support ticket and occasionally a dispute. Operations needs refunds and cancellations to be exactly-once in effect, because a duplicated refund is real money leaving the company. Design the read path for latency, the write path for correctness, and the admin path for auditability, and say so explicitly rather than applying one consistency level everywhere.</p>
+
+<h4>Functional surface, scoped</h4>
+<p>In scope: identity and sessions; a catalog of products with variants, media and prices; search and category browsing; a persistent cart; checkout with tax and shipping quotes; payment authorisation, capture and refund; order tracking; seller stock management; warehouse fulfilment and returns; notifications and an admin console. Out of scope for this design: owning the delivery fleet, warehouse robotics, marketplace seller payouts, and a recommendation model beyond a popularity fallback. Naming non-goals is not modesty. It is the only defence against a reviewer assuming a capability you never intended to build, and against your own design quietly growing a second accounting system.</p>
+
+<h4>Non-functional requirements are budgets, not adjectives</h4>
+<p>"Highly available" cannot be tested, alerted on or argued with. "Checkout succeeds 99.95% of the time over a rolling 30 days, at p99 1.2 seconds, and never oversells" can. Give every journey four numbers: a latency percentile, an availability target with a measurement window, a freshness bound where reads are cached, and a consistency statement where writes matter. Measure availability at the user boundary, not at the server's: a checkout that returns 500 is a failure, but a checkout that times out after the card was charged is worse. Separate the target for the synchronous call from the target for the asynchronous work it triggers, or a slow email queue will consume the checkout error budget.</p>
+
+<table>
+<tr><th>Journey</th><th>Latency target</th><th>Availability</th><th>Consistency statement</th></tr>
+<tr><td>Browse / product page</td><td>p99 300 ms</td><td>99.95%</td><td>Content may be 60 s stale; price re-validated at checkout</td></tr>
+<tr><td>Search</td><td>p99 500 ms</td><td>99.9%</td><td>Index may lag catalog by 60 s; deletes must be prompt</td></tr>
+<tr><td>Cart mutation</td><td>p99 200 ms</td><td>99.95%</td><td>Read-your-writes per cart</td></tr>
+<tr><td>Checkout</td><td>p99 1.2 s</td><td>99.95%</td><td>No oversell; one order per idempotency key</td></tr>
+<tr><td>Payment authorisation</td><td>p99 2.5 s</td><td>99.9% (PSP-dependent)</td><td>At-most-once charge attempt per key, reconciled</td></tr>
+</table>
+
+<h4>Constraints eliminate designs</h4>
+<p>Twelve engineers, managed cloud services, two regions plus a CDN, a payment provider that tokenises cards so PCI scope stays at SAQ A, a ten-times daily peak and a hundred-times flash-sale spike, and a monthly infrastructure budget. Each constraint removes options. Self-hosting a search cluster means a second on-call rotation the team does not have. Active-active writes across two regions require conflict resolution nobody can yet operate. Storing card numbers moves the company from a questionnaire to a year of audits. Write each constraint next to the requirement it threatens, because the interesting reviews happen when somebody proposes trading one for the other.</p>
+
+<div class="codeWrap"><pre><code># requirements.yaml - the capstone's contract with itself
+journeys:
+  browse:
+    p99_ms: 300
+    availability: 99.95
+    max_staleness_s: 60
+  search:
+    p99_ms: 500
+    availability: 99.9
+    max_index_lag_s: 60
+  checkout:
+    p99_ms: 1200
+    availability: 99.95
+    invariants: [no_oversell, one_order_per_idempotency_key]
+  payment:
+    authorization_p99_ms: 2500
+    effect: at_most_once_charge_per_key
+    reconciliation: daily
+
+constraints:
+  engineers: 12
+  regions: [us-east, eu-west]
+  pci_scope: SAQ-A            # card data never touches our systems
+  peak_factor: 10            # vs daily average
+  flash_sale_factor: 100     # vs daily average, concentrated on one SKU
+  monthly_infra_budget_usd: 180000</code></pre></div>
+
+<h3 id="ch21-estimation" data-toc>21.2 Estimation</h3>
+<p class="topic-desc">Estimates are not predictions. They are the smallest set of numbers that tells you whether a design is plausible, which component saturates first, and what one unit of capacity costs.</p>
+
+<h4>Start from demand, never from servers</h4>
+<p>Derive traffic from users and behaviour: daily active users, sessions per user, product views per session, searches, cart operations, checkout attempts, completed orders and conversion. The absolute traffic number is the least interesting output; the ratios are the assumptions worth reviewing. A 4% conversion rate is a claim about the business, while twenty views per session is a claim about the user interface. Attach a source or a range to each ratio, and keep them in one file so a reviewer can change one and see which conclusion moves.</p>
+
+<h4>Average, peak, and the number that breaks you</h4>
+<p>Capacity sized for the average is idle most of the day and dead at the peak. Use a peak factor of five to ten for daily seasonality, and model flash sales separately because they concentrate on one SKU and one cache key rather than spreading evenly. Throughput is not the only saturation point: connection count, file descriptors, lock contention, thread pools and per-partition throughput all fail before CPU does. Provision N+1 across availability zones, and put a queue in front of anything that cannot be shed, because a queue converts an outage into latency and latency into a decision.</p>
+
+<h4>Storage, bandwidth and the working set</h4>
+<p>Retention differs by class, so compute it by class. Orders live for years for accounting and disputes; events live for weeks hot and a year cold; product images live forever and dominate bytes. The search index is proportional to catalog text, not to images. The cache working set is not the catalog: a day's traffic touches perhaps ten to twenty percent of SKUs, and a flash sale touches one. Bandwidth is usually images plus any endpoint that forgets to paginate. One combined "we store everything" number hides a hundredfold difference between the cheap classes and the expensive ones.</p>
+
+<h4>Sensitivity: which assumption changes the design</h4>
+<p>Vary the top three assumptions by a factor of two and watch which conclusion flips. If doubling image weight changes CDN cost by an order of magnitude, the image pipeline is a first-class design element rather than a detail. If halving conversion halves the order database but barely touches the browse fleet, then the browse path, not checkout, is the scaling problem. Record the range you believe, not a single number, and revisit the model the week the first real dashboard arrives, because an estimate that is never corrected becomes folklore.</p>
+
+<div class="codeWrap"><pre><code># estimate.py - first-pass capacity model for the storefront
+SECONDS_PER_DAY = 86_400
+
+dau = 2_000_000
+views_per_dau = 20
+searches_per_dau = 4
+cart_ops_per_dau = 3
+orders_per_day = 200_000
+aov_usd = 45
+peak_factor = 5
+
+traffic = {
+    "product views": dau * views_per_dau,
+    "searches":      dau * searches_per_dau,
+    "cart ops":      dau * cart_ops_per_dau,
+    "orders":        orders_per_day,
+    "payment auths": orders_per_day,
+}
+
+print(f"GMV/day: ${orders_per_day * aov_usd:,.0f}")
+for name, per_day in traffic.items():
+    avg = per_day / SECONDS_PER_DAY
+    print(f"{name:14s} avg {avg:8.1f} rps   peak {avg * peak_factor:8.1f} rps")
+
+# Storage classes differ by two orders of magnitude, so keep them apart.
+order_bytes, events_per_order, event_bytes = 3_000, 20, 1_000
+five_year_gb = orders_per_day * order_bytes * 365 * 5 / 1e9
+event_gb_per_day = orders_per_day * events_per_order * event_bytes / 1e9
+print(f"orders, 5 years:  {five_year_gb:,.0f} GB")
+print(f"events, 1 day:    {event_gb_per_day:,.1f} GB  (90 days: {event_gb_per_day * 90:,.0f} GB)")
+
+catalog_skus, catalog_kb, image_kb, images_per_sku = 10_000_000, 20, 100, 5
+print(f"catalog metadata: {catalog_skus * catalog_kb / 1e6:,.0f} GB")
+print(f"product images:   {catalog_skus * images_per_sku * image_kb / 1e9:,.0f} TB")
+
+# GMV/day: $9,000,000
+# product views  avg    463.0 rps   peak   2314.8 rps
+# searches       avg     92.6 rps   peak    463.0 rps
+# cart ops       avg     69.4 rps   peak    347.2 rps
+# orders         avg      2.3 rps   peak     11.6 rps
+# payment auths  avg      2.3 rps   peak     11.6 rps
+# orders, 5 years:  1,095 GB
+# events, 1 day:    4.0 GB  (90 days: 360 GB)
+# catalog metadata: 200 GB
+# product images:   5 TB</code></pre></div>
+
+<h3 id="ch21-domain" data-toc>21.3 Domain Model and Service Map</h3>
+<p class="topic-desc">The service map is the design's skeleton: which aggregate enforces which invariant, which service is the only writer of which fact, and which edges are synchronous. Get it wrong and every later section inherits the mistake.</p>
+
+<h4>Bounded contexts are team boundaries with a domain inside</h4>
+<p>The storefront decomposes into catalog, pricing, cart, checkout, orders, inventory, payments, fulfilment, search, notifications and identity. Each context owns a vocabulary and at least one aggregate that enforces invariants: a SKU cannot hold two active prices; an order cannot move from shipped back to pending; a reservation cannot release more than it took. Aggregates are transaction boundaries, so keep them small and reference other aggregates by id rather than by object graph. A cart that holds full product objects will hold a stale price; a cart that holds SKU ids and quantities can reprice whenever it needs to.</p>
+
+<h4>One writer per fact</h4>
+<p>Inventory is the only writer of available quantity. Orders is the only writer of order state. Payments is the only writer of payment state. Search owns nothing: it is a projection that must be rebuildable from catalog. This rule is what keeps the system debuggable, because when two numbers disagree there is exactly one authority to ask. Sharing a database between services feels efficient for a quarter and then becomes a distributed monolith: every schema change is a coordinated release, every index is tuned for two workloads at once, and no service can be reasoned about or tested alone.</p>
+
+<h4>Synchronous edges only where the customer is waiting</h4>
+<p>A call is synchronous when its answer changes what the user sees next: pricing during checkout, reservation before payment, authorisation before the receipt. Everything else is an event: order confirmed to fulfilment, payment captured to the ledger, catalog changed to search, order shipped to email. Every synchronous edge needs a timeout shorter than the caller's remaining budget, a bounded retry with jitter, and a defined fallback. Every asynchronous edge needs an idempotent consumer and a dead-letter path, because at-least-once is the only delivery guarantee you actually get from a queue.</p>
+
+<h4>Draw ownership and failure, not just arrows</h4>
+<p>A diagram of boxes and arrows is decoration. A useful map shows who writes each datastore, which edges are synchronous, what happens when each edge times out, and which services sit on checkout's critical path. If a box cannot fail without failing checkout, it belongs in the deep-dive list. If it can fail while checkout succeeds, say what the customer loses, because that is the degradation policy you have just discovered.</p>
+
+<div class="codeWrap"><pre><code># services.yaml - one entry per deployable, with ownership made explicit
+edge:
+  owns: [sessions, rate_limits]
+  datastore: redis/edge
+  slo: {availability: 99.99, p99_ms: 20}
+
+catalog:
+  owns: [products, skus, media_metadata]
+  datastore: postgres/catalog
+  publishes: [catalog.sku.changed.v1]
+  slo: {availability: 99.95, p99_ms: 200}
+
+search:
+  owns: [product_index]            # derived; rebuildable from catalog
+  datastore: opensearch/products
+  consumes: [catalog.sku.changed.v1]
+  slo: {availability: 99.9, p99_ms: 400}
+
+inventory:
+  owns: [stock_ledger, reservations]
+  datastore: postgres/inventory
+  publishes: [inventory.reserved.v1, inventory.released.v1]
+  slo: {availability: 99.95, p99_ms: 150}
+
+checkout:
+  owns: [checkout_sessions]
+  calls: [pricing.quote, inventory.reserve, payments.authorize]
+  publishes: [checkout.completed.v1]
+  timeout_ms: 800
+  slo: {availability: 99.95, p99_ms: 1200}
+
+orders:
+  owns: [orders, order_lines, outbox]
+  datastore: postgres/orders
+  consumes: [checkout.completed.v1, payments.captured.v1]
+  publishes: [order.confirmed.v1, order.cancelled.v1]
+
+payments:
+  owns: [payment_intents, psp_events, ledger_entries]
+  datastore: postgres/payments
+  publishes: [payments.captured.v1, payments.refunded.v1]
+  slo: {authorization_p99_ms: 2500}</code></pre></div>
+
+<h3 id="ch21-catalog" data-toc>21.4 Catalog and Search</h3>
+<p class="topic-desc">Catalog is the part of an e-commerce system that looks easy and is not: a normalised source of truth, a denormalised query index, a cache hierarchy, and a freshness contract that must not let a stale price decide what someone pays.</p>
+
+<h4>Normalise the truth, denormalise the index</h4>
+<p>Postgres holds products, SKUs, media references, attribute values and price history. The search index holds one document per SKU, shaped for queries: category paths, facetable attributes, an in-stock flag and a display price. The index is a cache with a query language, and it must be rebuildable from the source at any time. The moment an operator can edit the index directly, it becomes a second source of truth and the two will diverge on the first busy day. Treat every index field as a projection with a defined source column, and delete the field when the source column goes away.</p>
+
+<h4>The projection pipeline and its freshness contract</h4>
+<p>Every catalog write commits an outbox row in the same transaction; a relay publishes it; an indexer applies it using the SKU's monotonically increasing version as the index's external version. Duplicates become harmless, stale replays are rejected by the version check, and deletes are explicit tombstones rather than an inference from a missing document. A full reindex builds a new index and swaps an alias atomically. Content freshness is an SLO, say 60 seconds at p99, but price is different: display it from a fresh cache, and re-validate it at checkout, because a stale search document must never decide what a customer is charged.</p>
+
+<h4>The read path: CDN, cache, singleflight, negative cache</h4>
+<p>Product pages are mostly immutable HTML and images, so serve them from the CDN with stale-while-revalidate and purge by tag when the product changes. Behind that, a Redis cache of the product JSON with a short TTL and event-driven invalidation absorbs the rest. Add singleflight so a cold key causes one database read rather than ten thousand, and a short negative cache so a crawler cannot turn unknown ids into a database denial of service. Cache keys must include locale and currency, or the first request poisons the entry for every later visitor.</p>
+
+<h4>Ranking and faceting are product decisions</h4>
+<p>Relevance is not the only sort order. In-stock, price, delivery estimate, seller quality and personalisation all compete, and the customer sees one list. Keep business ranking in one place, log the features and the final order for offline evaluation, and never let a ranking change silently alter what is available. Facets need a controlled attribute vocabulary: free-text attributes produce filters reading "Red", "red" and "Red " as three separate entries, which is both a data bug and a conversion problem.</p>
+
+<div class="codeWrap"><pre><code># OpenSearch - one document per SKU, shaped for the query surface
+PUT /products-v7
+{
+  "settings": {
+    "number_of_shards": 12,
+    "number_of_replicas": 1,
+    "refresh_interval": "5s"
+  },
+  "mappings": {
+    "properties": {
+      "sku_id":        { "type": "keyword" },
+      "product_id":    { "type": "keyword" },
+      "title":         { "type": "text", "analyzer": "english" },
+      "description":   { "type": "text", "analyzer": "english" },
+      "category_path": { "type": "keyword" },
+      "brand":         { "type": "keyword" },
+      "attrs":         { "type": "keyword" },
+      "price_cents":   { "type": "integer" },
+      "in_stock":      { "type": "boolean" },
+      "popularity":    { "type": "float" },
+      "updated_at":    { "type": "date" },
+      "doc_version":   { "type": "long" }
+    }
+  }
+}
+
+# Indexer guard: a stale replay must never overwrite a newer document.
+# (Python, using the low-level client)
+resp = os_client.index(
+    index="products-v7",
+    id=sku_id,
+    body=doc,
+    version=doc_version,
+    version_type="external_gte",
+)
+# 409 means a newer version is already indexed: drop it, do not retry.</code></pre></div>
+<h3 id="ch21-cart-checkout" data-toc>21.5 Cart and Checkout</h3>
+<p class="topic-desc">The cart is the last place where approximate answers are acceptable; checkout is the first place where they are not. The boundary between them is the most important line in the storefront.</p>
+
+<h4>The cart is soft state with a hard job</h4>
+<p>Cart data is user intent, not a financial record. A Redis hash keyed by cart id, a thirty-day TTL, a merge on login, and idempotent add and remove operations are enough. Store SKU ids, quantities and a display snapshot, never a trusted price. The cart should survive an item going out of stock, because silently deleting a line loses intent; mark it unavailable and let the customer decide. A cart modelled as a database row with foreign keys into products will fight the catalog for the rest of its life, and every catalog migration becomes a cart migration.</p>
+
+<h4>Checkout is an orchestration, not a transaction</h4>
+<p>There is no distributed transaction spanning cart, inventory, payment and orders, and pretending otherwise produces a system that blocks under its own locks. Checkout is a state machine: validate the cart, reprice, reserve inventory, create a pending order, authorise payment, confirm the order, emit an event. Each step is idempotent and each has a compensation. The client sends one idempotency key; the service stores the session and returns the same receipt on retry, because the most common failure in production is a user pressing the button twice or a mobile client retrying a request it never saw the response to.</p>
+
+<h4>Pricing is a server-side activity</h4>
+<p>The browser may display a total, but the server computes it from catalog, tax tables, shipping rules and the promotion engine at checkout time. Promotions are where totals go wrong: stacking rules, exclusivity, per-customer limits, expiry at midnight in which timezone, and rounding per line versus per order. Decide the order of operations, since whether discounts apply before or after tax depends on jurisdiction, keep every input to the total in the order record, and make the calculation reproducible from that record alone. A total you cannot recompute is a total you cannot defend in a dispute.</p>
+
+<h4>Failure modes at the boundary</h4>
+<p>The interesting bugs are all races. The cart changed while payment was in flight. The reservation expired while the PSP was slow. The payment succeeded but the confirmation write failed. The user retried and produced a second order. For each race, decide whether the system fails open or closed, and make the recovery path a script rather than a support engineer reading logs at midnight. A checkout that can be replayed from stored state is worth more than a checkout that is merely fast.</p>
+
+<div class="codeWrap"><pre><code>// TypeScript - checkout as an idempotent, compensated state machine
+async function checkout(cartId: string, idemKey: string): Promise&lt;Receipt&gt; {
+  const session = await sessions.findOrCreate(idemKey, cartId); // UNIQUE(idem_key)
+  if (session.status === "confirmed") return session.receipt;    // replay
+
+  const cart = await carts.reprice(cartId);                       // server-side total
+  if (cart.lines.length === 0) throw new CheckoutError("empty_cart");
+
+  const reservation = await inventory.reserve(cart.lines, idemKey); // 15 min TTL
+  try {
+    const payment = await payments.authorize({
+      amountCents: cart.totalCents,
+      currency: cart.currency,
+      idemKey,
+    });
+    const order = await orders.createPending({ cart, reservation, payment });
+    await payments.capture(payment.id, idemKey);
+    await orders.confirm(order.id);                                // writes outbox
+    return sessions.complete(session.id, order);
+  } catch (err) {
+    await inventory.release(reservation.id);                       // compensation
+    await sessions.fail(session.id, err);
+    throw err;
+  }
+}
+
+-- and the key is enforced by the database, not by an if-statement
+CREATE TABLE checkout_sessions (
+  id         uuid PRIMARY KEY,
+  idem_key   text NOT NULL UNIQUE,
+  cart_id    uuid NOT NULL,
+  status     text NOT NULL CHECK (status IN ('open','confirmed','failed')),
+  receipt    jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);</code></pre></div>
+
+<h3 id="ch21-inventory" data-toc>21.6 Inventory and Reservations</h3>
+<p class="topic-desc">Inventory is the one part of the storefront where a race becomes a customer complaint, a refund and a support cost. The design is less about counting stock than about making promises with an expiry and proving what happened to every unit.</p>
+
+<h4>A ledger, not a counter</h4>
+<p>A single available integer is tempting and loses the audit trail: when it is wrong, nobody can say why. Keep an append-only stock ledger of receipts, reservations, releases, confirmations and adjustments, each with a reason and an actor, and derive the available quantity from it. Materialise a balance for speed, but make it reproducible from the ledger. A count can be reconciled against a warehouse system and a supplier's invoice; an opaque counter can only be argued with.</p>
+
+<h4>Reservation lifecycle</h4>
+<p>A reservation is a promise with an expiry: created at checkout, confirmed after capture, released on failure, cancellation or timeout. It carries an id, order id, lines and an expiry timestamp. Confirmation must be idempotent, because a PSP webhook retried three times must not consume stock three times. The reaper that expires reservations should use <code>FOR UPDATE SKIP LOCKED</code> so ten workers do not fight over the same rows, and expiry should emit an event so checkout can tell the customer the session expired instead of failing mysteriously at payment.</p>
+
+<h4>Contention: the hot SKU problem</h4>
+<p>A flash sale turns one row into a global lock. The first defence is one atomic conditional update, <code>SET reserved = reserved + n WHERE available &gt;= n</code>, never a read-modify-write in application code. The second is partitioning stock by warehouse or channel so unrelated reservations do not queue behind each other. The third is admission control in front of the database: a queue or token bucket that admits only as many attempts as the stock could possibly satisfy. Optimistic concurrency with a version column works for the long tail, pessimistic row locks work for the hot item, and neither works if you hold the lock across a network call to the payment provider.</p>
+
+<h4>Oversell or undersell?</h4>
+<p>You cannot always have both. Reserving before payment prevents overselling but can undersell when payments fail or users abandon; capturing first and reserving after risks charging for stock you no longer have. The usual resolution is a short reservation TTL with a clear countdown in the UI, plus a reconciliation job for the rare case where a payment succeeded after a reservation expired. Decide the policy per product class: physical goods reserve, made-to-order items backorder, digital goods need no reservation at all.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL - reserve atomically, then record the promise
+BEGIN;
+
+-- available is a generated column (on_hand - reserved), so this single
+-- UPDATE is the whole check-and-act. If it were a stored column, the
+-- conditional would race with itself.
+UPDATE stock_balance
+SET reserved = reserved + $3,
+    version  = version + 1
+WHERE sku_id = $1
+  AND warehouse_id = $2
+  AND available &gt;= $3
+RETURNING available;
+-- zero rows affected means OUT_OF_STOCK: roll back and tell checkout
+
+INSERT INTO reservations (id, order_id, sku_id, warehouse_id, qty, expires_at)
+VALUES ($4, $5, $1, $2, $3, now() + interval '15 minutes');
+
+COMMIT;
+
+-- Reaper: many workers, no double-claiming, no long lock waits.
+WITH expired AS (
+  SELECT id
+  FROM reservations
+  WHERE status = 'held' AND expires_at &lt; now()
+  ORDER BY expires_at
+  LIMIT 500
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE reservations r
+SET status = 'expired'
+FROM expired e
+WHERE r.id = e.id
+RETURNING r.id, r.sku_id, r.warehouse_id, r.qty;</code></pre></div>
+
+<h3 id="ch21-payments" data-toc>21.7 Payments</h3>
+<p class="topic-desc">Payments are where the system meets money and the network meets a third party you do not control. The goal is not exactly-once delivery, which does not exist, but exactly-once effect, which you build from idempotency, durable state and reconciliation.</p>
+
+<h4>The PaymentIntent state machine</h4>
+<p>Model the PSP's lifecycle rather than your UI's: requires_payment_method, requires_confirmation, processing, requires_action for 3-D Secure, succeeded, failed, canceled. Record both the PSP's state and your own intent (authorise, capture, refund), because they can disagree: a PSP can report success while your write fails. Never infer state from the absence of an error; read the webhook or poll the PSP, and store the raw payload for audit. An internal state machine with a small allowed-transition table will catch more bugs than any amount of careful log reading.</p>
+
+<h4>Idempotency and the exactly-once illusion</h4>
+<p>Exactly-once delivery does not exist. Exactly-once effect does, and it is assembled from idempotency keys plus durable state. Send a key derived from the checkout attempt, not a fresh random UUID on every retry, store the key and the response before returning, and reuse both on every retry. Treat authorise, capture and refund as separate operations with separate keys and separate failure modes. A retry after a timeout must first ask "did the previous attempt succeed?" before it does anything new, or it doubles the charge.</p>
+
+<h4>Webhooks and reconciliation</h4>
+<p>Webhooks are a hint, not a source of truth: they are duplicated, delayed, reordered and occasionally forged. Verify the signature against the raw body, dedupe by PSP event id using a unique constraint, and process asynchronously so a slow handler does not cause the PSP to retry. Then reconcile daily against the settlement report and your own ledger. Every gap is either a missing webhook or a bug, and both are money. A payment system without reconciliation is a system that guesses.</p>
+
+<h4>PCI scope and tokenisation</h4>
+<p>The cheapest way to be PCI compliant is to never touch card data. Use the PSP's hosted fields or hosted checkout so the card number travels from the browser to the PSP, store only tokens, and keep your scope at SAQ A. 3-D Secure shifts liability but adds a redirect and a return path that must be idempotent. Never log request bodies on payment endpoints, and redact payment tokens in traces as carefully as you redact card numbers.</p>
+
+<div class="codeWrap"><pre><code># Python - verify, dedupe, then transition; never trust the payload alone
+import hashlib
+import hmac
+import json
+
+ALLOWED = {
+    ("requires_confirmation", "processing"),
+    ("requires_action", "processing"),
+    ("processing", "succeeded"),
+    ("processing", "failed"),
+}
+
+def handle_webhook(raw: bytes, signature: str, conn) -&gt; None:
+    expected = hmac.new(PSP_SECRET, raw, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise ValueError("bad signature")
+
+    event = json.loads(raw)
+    with conn.transaction():
+        inserted = conn.execute(
+            "INSERT INTO psp_events (id, type, payload) VALUES (%s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING RETURNING id",
+            (event["id"], event["type"], json.dumps(event)),
+        ).fetchone()
+        if inserted is None:
+            return  # duplicate delivery, already handled
+
+        psp_id = event["data"]["object"]["id"]
+        current = conn.execute(
+            "SELECT status FROM payment_intents WHERE psp_id = %s FOR UPDATE",
+            (psp_id,),
+        ).fetchone()
+        new_status = map_psp_status(event)
+        if (current["status"], new_status) not in ALLOWED:
+            raise ValueError(f"illegal transition {current['status']} -&gt; {new_status}")
+        conn.execute(
+            "UPDATE payment_intents SET status = %s WHERE psp_id = %s",
+            (new_status, psp_id),
+        )</code></pre></div>
+
+<h3 id="ch21-fulfilment" data-toc>21.8 Order Fulfilment and Events</h3>
+<p class="topic-desc">Once money has moved, the order becomes a long-running process that outlives any request. The design problem shifts from latency to coordination: independent lifecycles, reliable events, and compensations that cannot pretend to be rollbacks.</p>
+
+<h4>Order lifecycle is two lifecycles</h4>
+<p>Payment state and fulfilment state are independent: an order can be paid but not shipped, shipped but not delivered, delivered but refunded. Model them separately with their own state machines, and expose a customer-facing summary rather than pretending there is one status. Partial shipments mean one order has many fulfilment units, each with its own carrier, tracking number and state. The order aggregate owns the invariants across them: you cannot ship more units than were paid for, and you cannot refund more than was captured.</p>
+
+<h4>Outbox, not dual writes</h4>
+<p>Writing to the database and publishing to Kafka in the same function looks harmless and fails in exactly the window you cannot see: the database commits and the publish fails, or the publish succeeds and the transaction rolls back. The outbox pattern removes the window by writing the event into an outbox table in the same transaction as the state change, then letting a relay publish and mark rows sent. Consumers must still be idempotent, because the relay can publish twice, but the event can no longer be lost or invented.</p>
+
+<h4>Sagas and compensation</h4>
+<p>A cross-service business process is a saga: a sequence of local transactions, each with a compensating action. Orchestration, where one saga object calls each step, is easier to reason about and debug; choreography, where services react to each other's events, is looser but harder to see end to end. Compensation is not rollback: a refund is a new transaction with its own failure modes, and a parcel already with the carrier cannot be un-shipped. Make compensations idempotent, and persist the saga state so an operator can resume or abort it after an incident rather than reconstructing it from logs.</p>
+
+<h4>Events are a contract, so version them</h4>
+<p>Use an envelope: event id, type, version, occurred_at, aggregate id, correlation id and payload. Consumers must tolerate unknown fields and ignore events they do not understand; producers must never change the meaning of an existing field. Additive changes are safe, renames are not, and a breaking change means a new event type or a version bump with both forms published during migration. Keep the event small: reference the order id and let consumers read a projection rather than embedding the entire order in every message, which turns a schema change into a replay of years of history.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL - the state change and the event commit together, or not at all
+BEGIN;
+UPDATE orders SET status = 'confirmed', updated_at = now() WHERE id = $1;
+INSERT INTO outbox (aggregate_id, type, version, payload)
+VALUES ($1, 'order.confirmed.v1', 1, $2::jsonb);
+COMMIT;
+
+CREATE TABLE outbox (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  aggregate_id uuid NOT NULL,
+  type         text NOT NULL,
+  version      int NOT NULL,
+  payload      jsonb NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  published_at timestamptz
+);
+CREATE INDEX outbox_unpublished ON outbox (id) WHERE published_at IS NULL;
+
+-- The event envelope is the contract; payload changes are versioned separately.
+{
+  "id": "evt_01JQ8Z3K4M",
+  "type": "order.confirmed.v1",
+  "version": 1,
+  "occurred_at": "2026-12-20T10:15:00Z",
+  "aggregate_id": "ord_8f14e45f",
+  "correlation_id": "chk_9a2b",
+  "payload": {"order_id": "ord_8f14e45f", "total_cents": 12900, "currency": "USD"}
+}</code></pre></div>
+<h3 id="ch21-flash-sales" data-toc>21.9 Flash Sales and Hot Keys</h3>
+<p class="topic-desc">A flash sale is not "more traffic". It is a step function concentrated in seconds, on one product page, one inventory row and one cache key, and it fails in a different place from ordinary load.</p>
+
+<h4>The shape of the spike</h4>
+<p>Flash-sale traffic arrives as a step, not a ramp: a hundred times normal load within seconds, most of it reads against a single product page, with a large share of bots and a large share of humans who will leave without buying. The read path and the write path fail differently. Reads hammer the CDN, the cache and the product API; writes converge on one inventory row and one payment path. Design them separately, and measure them separately, because a fix that helps one usually does nothing for the other.</p>
+
+<h4>Admission control and the waiting room</h4>
+<p>Serve the static product page and a waiting-room page from the CDN, and let an edge service issue signed queue tokens at the rate the checkout path can actually sustain. The token carries an expiry and an HMAC so the client cannot mint one. Admit at the rate inventory and payments can absorb, not at the rate users arrive: a queue that admits faster than the backend just moves the queue into the database. Fairness is FIFO within a shard plus per-account limits, so one buyer with ten browsers does not consume ten places.</p>
+
+<h4>Protecting inventory and cache</h4>
+<p>Pre-warm the hot key, collapse misses with singleflight, and never let a miss on the hot SKU reach the database unbounded. For inventory, the database's conditional update remains the final arbiter; in front of it, a queue serialises attempts per SKU, and a Redis counter can return an early conservative "sold out". A Redis decrement is an admission hint, not inventory, because Redis can lose data and the ledger must not. Treat every layer in front of the ledger as an optimisation that is allowed to be wrong in the safe direction only.</p>
+
+<h4>Fairness, abuse and retries</h4>
+<p>Bots are the base load of any scarce sale. Rate limit per account, per device and per payment instrument, require verified accounts, and make the purchase path expensive enough for scripts without making it painful for humans. Clients retry aggressively on timeouts, so return explicit queued and sold-out responses instead of ambiguous errors, and honour idempotency keys so a retry cannot become a second reservation. After the sale, publish the outcome clearly; ambiguity generates the support load that outlives the spike.</p>
+
+<div class="codeWrap"><pre><code>-- Redis / Lua: a token bucket that admits at a fixed rate with a burst.
+-- KEYS[1] = bucket key. ARGV = now_ms, rate_per_s, burst, cost.
+-- Production: derive now from Redis TIME, not the caller's clock; skew
+-- across app servers can make the refill delta negative.
+local now   = tonumber(ARGV[1])
+local rate  = tonumber(ARGV[2])
+local burst = tonumber(ARGV[3])
+local cost  = tonumber(ARGV[4])
+
+local data   = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(data[1]) or burst
+local ts     = tonumber(data[2]) or now
+
+tokens = math.min(burst, tokens + (now - ts) / 1000 * rate)
+local allowed = 0
+if tokens &gt;= cost then
+  tokens = tokens - cost
+  allowed = 1
+end
+
+redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', now)
+redis.call('PEXPIRE', KEYS[1], 60000)
+return allowed
+
+-- Caller: EVALSHA script 1 flash:sku:8841 &lt;now_ms> 50 100 1
+-- 50 admissions/s, burst 100, one place per attempt.</code></pre></div>
+
+<h3 id="ch21-deployment" data-toc>21.10 Deployment, SLOs and Cost</h3>
+<p class="topic-desc">The last design section is the one that keeps the system alive after launch: what you promise, how you roll it out, what it costs, and how you prove any of it before a customer finds out.</p>
+
+<h4>SLOs and error budgets</h4>
+<p>Define one SLO per user journey, not per service: browse availability, search availability, checkout success and payment success. A 99.95% checkout SLO over 30 days allows about 21.6 minutes of failure, and every dependency outage spends from that same budget. Multi-window burn-rate alerts page on user pain rather than CPU: a fast burn catches an outage in minutes, a slow burn catches a leak that a one-hour window would miss. The error budget is a decision tool, not a dashboard ornament: when it is exhausted, freeze risky launches and fix reliability; when it is healthy, ship faster.</p>
+
+<h4>Topology and rollout</h4>
+<p>Organise the platform into cells: independent copies of the stack, each with its own database and cache, routed by tenant or region. A cell failure loses a fraction of customers rather than all of them, and a bad deploy rolls through one cell at a time. Within a cell, run the database across availability zones with a synchronous replica and automated failover, and keep a warm standby region with a measured RPO. Deploy by canary or blue-green, and migrate the database with expand and contract: add the column, dual write, backfill, switch reads, drop the old field. Application rollback must never require a schema rollback.</p>
+
+<h4>Cost drivers and unit economics</h4>
+<p>Track cost per order, not only monthly spend. CDN egress and image storage dominate the browse path; database and search clusters dominate fixed cost; observability is the line item that surprises teams, because per-series pricing punishes high-cardinality labels such as user id or raw URL. Keep a cost per thousand requests and a cost per order, review them weekly, and treat a twenty percent regression as a design bug rather than a billing accident. Reserved capacity for the baseline plus autoscaling for the peak is usually cheaper than autoscaling everything.</p>
+
+<h4>Testing and game days</h4>
+<p>Load test with a realistic mix, not a single endpoint: browse, search, cart and checkout in the observed ratio, with think time between them. Soak for a day to find leaks, spike to find queueing failures, and fail a dependency deliberately to test degradation. A game day should rehearse the runbook, including restoring the database from backup into a clean environment and timing the restore, because an untested backup is a hope. Record the RTO you measured, not the one in the document.</p>
+
+<div class="codeWrap"><pre><code># Prometheus - multi-window burn-rate alerts for the checkout SLO.
+# error budget fraction = 1 - 0.9995 = 0.0005
+groups:
+  - name: checkout-slo
+    rules:
+      - record: checkout:error_ratio:5m
+        expr: |
+          sum(rate(checkout_requests_total{status=~"5.."}[5m]))
+          / sum(rate(checkout_requests_total[5m]))
+      - alert: CheckoutErrorBudgetFastBurn
+        # 14.4x burns 2% of the 30-day budget in one hour
+        expr: checkout:error_ratio:5m &gt; (14.4 * 0.0005)
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "Checkout is burning its error budget fast"
+      - alert: CheckoutErrorBudgetSlowBurn
+        # 6x burns 5% of the budget in six hours
+        expr: |
+          sum(rate(checkout_requests_total{status=~"5.."}[6h]))
+          / sum(rate(checkout_requests_total[6h])) &gt; (6 * 0.0005)
+        for: 30m
+        labels: {severity: ticket}</code></pre></div>
+
+<h3 id="ch21-rubric" data-toc>21.11 Review Rubric</h3>
+<p class="topic-desc">A capstone is finished when you can defend it, not when the diagram is full. This rubric turns "does it look good?" into a score you can compare across attempts and across people.</p>
+
+<h4>What a strong capstone contains</h4>
+<p>Work through the checklist: a requirement table with numeric SLOs and explicit non-goals; estimation with units and a sensitivity note; a service map with ownership and synchronous versus asynchronous edges; per-flow consistency statements; a data model with keys and indexes; failure modes with a policy for each; a hot-key and flash-sale plan; deployment topology with RPO and RTO; SLOs with alerting; a cost model per order; and a short list of open questions. A strong answer is not the one with the most boxes. It is the one where every box has a reason and every number has a source.</p>
+
+<h4>A weighted rubric</h4>
+<p>Score out of 100: requirements 10, estimation 10, domain and ownership 15, data and consistency 15, scale and hot keys 15, reliability and failure modes 15, payments and security 5, operations, SLO and cost 10, communication 5. A design that is elegant but has no failure analysis should not pass 70. A design with a shared database across "microservices" loses most of the domain points, not a token point, because the shared database invalidates the rest of the map.</p>
+
+<h4>Common failure modes</h4>
+<p>Solving before requirements; numbers without units; one consistency level applied to everything; a microservice diagram backed by a single database; payment treated as a synchronous call with no reconciliation; no backpressure; cache treated as a database; a flash sale answered with "autoscaling"; and no answer to "what happens when this dependency is down?". Each is worth naming in a review because each is a real incident waiting for a date.</p>
+
+<h4>How to iterate</h4>
+<p>Pick the weakest deep dive rather than redoing the whole design. Give yourself a 45-minute timebox, redo that section from requirements, and compare it with your first version. Keep a one-page decision log: decision, alternatives, reason, and what would change your mind. That log is the difference between a design you can defend and a diagram you can only present.</p>
+
+<div class="codeWrap"><pre><code># Python - weighted self-score; quality is a fraction per dimension
+WEIGHTS = {
+    "requirements": 10,
+    "estimation": 10,
+    "domain_ownership": 15,
+    "data_consistency": 15,
+    "scale_hot_keys": 15,
+    "reliability": 15,
+    "payments_security": 5,
+    "operations": 10,
+    "communication": 5,
+}
+
+def score(quality: dict[str, float]) -&gt; float:
+    assert set(quality) == set(WEIGHTS), "score every dimension exactly once"
+    for name, q in quality.items():
+        assert 0 &lt;= q &lt;= 1, f"{name} must be a fraction"
+    return sum(WEIGHTS[k] * q for k, q in quality.items())
+
+example = {k: 0.8 for k in WEIGHTS} | {"reliability": 0.33}
+print(round(score(example), 1))  # 73.0: good design, no failure analysis</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch22-cheatsheet" data-toc>22 &middot; Appendix A: The System Design Cheat Sheet</h2>
+<p class="topic-desc">The numbers and tables worth having ready when there is no time to derive them. Every figure is an order-of-magnitude tool, not a specification: use it to choose a design, then measure before you promise anything.</p>
+
+<h3 id="ch22-units" data-toc>22.1 Units and Powers of Ten</h3>
+<p class="topic-desc">Most estimation errors are unit errors, not arithmetic errors. Getting the prefixes and the time bases right removes an entire class of wrong answers.</p>
+
+<h4>Decimal prefixes for capacity</h4>
+<p>KB, MB, GB and TB are decimal multiples of a thousand in storage marketing, and often binary multiples of 1,024 in operating systems, which is why a "1 TB" drive shows as 931 GiB. RAM, page sizes and block sizes are genuinely binary; network rates are decimal bits. Write the unit and the base in every estimate, GB versus GiB and Gbps versus GB/s, or you will be wrong by seven percent at TB scale and by a factor of eight when someone mixes bits and bytes.</p>
+
+<h4>Time units worth memorising</h4>
+<p>One day is 86,400 seconds, one month is about 2.63 million seconds, and one year is about 31.5 million. A million seconds is 11.6 days; a billion seconds is 31.7 years. These convert events per day into requests per second instantly: one million per day is 11.6 rps, a hundred million per day is 1,160 rps, ten billion per day is 116k rps. Memorise 86,400 and the one-million-per-day anchor and most arithmetic can be done in your head.</p>
+
+<h4>Rates, bits and bytes</h4>
+<p>Network links are sold in bits per second while storage and payloads are measured in bytes. One Gbps is 125 MB/s theoretical, before overhead, and 80 to 90 percent of that is realistic goodput on a TCP path. Latency and bandwidth multiply: a 100 ms RTT with a 1 MB payload needs a large window to fill the pipe, and the bandwidth-delay product tells you how much data must be in flight. For capacity, requests per second times average payload gives bytes per second; multiply by eight for bits.</p>
+
+<h4>Rounding rules that keep estimates honest</h4>
+<p>Round inputs, not intermediate units, and keep one significant digit beyond what you trust. Use 2.5 million seconds per month when you need an answer in a minute, and 86,400 seconds per day when you need a rate. Never mix a per-day count with a per-second rate in the same line. When an estimate lands within a factor of two of a capacity limit, treat it as at the limit, because your assumptions were optimistic, and design for headroom instead of arguing about the second digit.</p>
+
+<table>
+<tr><th>Quantity</th><th>Value</th><th>Anchor</th></tr>
+<tr><td>10<sup>3</sup> / 2<sup>10</sup></td><td>1,000 / 1,024</td><td>1 KB vs 1 KiB</td></tr>
+<tr><td>10<sup>6</sup> / 2<sup>20</sup></td><td>1,000,000 / 1,048,576</td><td>1 MB vs 1 MiB</td></tr>
+<tr><td>10<sup>9</sup> / 2<sup>30</sup></td><td>1 billion / 1.074 billion</td><td>1 GB vs 1 GiB</td></tr>
+<tr><td>10<sup>12</sup> / 2<sup>40</sup></td><td>1 trillion / 1.1 trillion</td><td>1 TB vs 1 TiB</td></tr>
+<tr><td>1 day</td><td>86,400 s</td><td>per-day to per-second</td></tr>
+<tr><td>1 month</td><td>~2.63M s</td><td>30-day error budgets</td></tr>
+<tr><td>1 year</td><td>~31.5M s</td><td>annual cost and durability</td></tr>
+</table>
+
+<div class="codeWrap"><pre><code># Python - unit conversions without guessing
+SECONDS_PER_DAY = 86_400
+DECIMAL = {"KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}
+BINARY = {"KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40}
+
+def per_day_to_rps(events_per_day: int) -&gt; float:
+    return events_per_day / SECONDS_PER_DAY
+
+def bits_to_bytes(bits: float) -&gt; float:
+    return bits / 8
+
+def human_bytes(n: float) -&gt; str:
+    for unit, size in reversed(DECIMAL.items()):
+        if n &gt;= size:
+            return f"{n / size:,.2f} {unit}"
+    return f"{n:,.0f} B"
+
+print(per_day_to_rps(100_000_000))      # 1157.4 rps
+print(bits_to_bytes(1e9))               # 125000000.0 B/s at 1 Gbps
+print(human_bytes(2**40))               # 1.10 TB: a TiB is larger than a TB</code></pre></div>
+
+<h3 id="ch22-latency" data-toc>22.2 Latency Numbers</h3>
+<p class="topic-desc">Latency numbers are useful as ratios. The absolute value changes with hardware; the orders of magnitude between a cache hit, a network hop and a disk seek decide the architecture.</p>
+
+<h4>On-box numbers</h4>
+<p>Registers and L1 are sub-nanosecond to a couple of nanoseconds, L2 around four, L3 tens, and DRAM around a hundred. An NVMe random read is tens of microseconds; a spinning-disk seek is several milliseconds. The ratios matter more than the absolutes: one DRAM access is about a hundred times an L3 hit, one SSD read is a thousand times DRAM, and one disk seek is a hundred times an SSD read. If an algorithm performs a random disk read per item, no compiler optimisation will save it; if it performs a network call per item, even an SSD looks fast.</p>
+
+<h4>Network numbers and the speed of light</h4>
+<p>Loopback is microseconds, same-rack RTT about 0.1 to 0.3 ms, same-zone about 0.3 to 0.5 ms, cross-zone 1 to 2 ms, and cross-region, say US East to EU West, 70 to 90 ms. A TCP handshake costs one RTT, TLS adds one or two, and QUIC can fold transport and crypto into fewer round trips. Light in fibre travels about 200 km per millisecond, so 7,000 km is at least 35 ms one way before any queueing. Geography is the one latency you cannot cache or index away.</p>
+
+<h4>Compounding: fan-out and the tail</h4>
+<p>If a page makes twenty serial calls, each with a p99 of 100 ms, the page's p99 is not 100 ms; it is near the sum of the tails, because the page waits for the slowest call at every step. If the calls run in parallel, the page waits for the maximum of twenty, which is far worse than one call's p99: with independent calls, the probability that all twenty are under the single-call p99 is 0.99<sup>20</sup>, about 82 percent, so the max's p99 lies well beyond it. That is why hedged requests, timeouts and circuit breakers exist.</p>
+
+<h4>Using the numbers in a budget</h4>
+<p>Start from the user-facing budget, subtract network and TLS, then divide what remains among the services on the critical path. A 300 ms product page with 50 ms at the edge and 30 ms of TLS leaves 220 ms of origin work; five serial dependencies of 40 ms at p50 will not fit at p99. Budgets are per percentile: adding p50s tells you nothing about p99. Write the budget down, assign each service its share, and alert when a service's p99 consumes more than its share.</p>
+
+<table>
+<tr><th>Operation</th><th>Typical (2026)</th><th>Relative</th></tr>
+<tr><td>L1 / L2 / L3 cache hit</td><td>1 / 4 / 20-40 ns</td><td>1x</td></tr>
+<tr><td>DRAM access</td><td>80-120 ns</td><td>~100x L3</td></tr>
+<tr><td>NVMe 4K random read</td><td>50-100 &micro;s</td><td>~1,000x DRAM</td></tr>
+<tr><td>HDD seek</td><td>4-10 ms</td><td>~100x NVMe</td></tr>
+<tr><td>Same-AZ round trip</td><td>0.3-0.5 ms</td><td>~5x NVMe</td></tr>
+<tr><td>Cross-region round trip</td><td>70-90 ms</td><td>~200x same-AZ</td></tr>
+<tr><td>TCP + TLS handshake</td><td>2-3 RTT</td><td>before the first byte</td></tr>
+</table>
+
+<div class="codeWrap"><pre><code># Python - why fan-out makes p99 worse (independent calls assumed)
+def all_under(n: int, p: float) -&gt; float:
+    return p ** n
+
+for n in (1, 5, 20, 100):
+    print(f"{n:3d} parallel calls: P(all under single-call p99) = {all_under(n, 0.99):.3f}")
+
+# To hold the page at p99 with 20 parallel calls, each call must be at its
+# own quantile q where q**20 = 0.99.
+print(f"needed per-call quantile: {0.99 ** (1 / 20):.6f}")  # ~0.9995
+
+# Serial calls add their tails instead of taking a maximum:
+# 20 x 100 ms p99 is roughly 2 s at the page, not 100 ms.
+print(20 * 0.100)</code></pre></div>
+
+<h3 id="ch22-availability" data-toc>22.3 Availability and Durability Maths</h3>
+<p class="topic-desc">Availability is a ratio over a window; durability is a probability about data. They are computed differently and confused constantly, so keep the formulas and the windows explicit.</p>
+
+<h4>Nines and downtime</h4>
+<p>Availability is a ratio over a window, so the same 99.9% is 8.8 hours a year or 43.8 minutes a month. Always state the window. Compute from the failure side: 99.95% means 0.0005 of the time is unavailable, which is 21.6 minutes in 30 days. The annual table is good for intuition, the 30-day table is what an error budget uses, and a monthly report that mixes them is how a team "meets" its SLO while users disagree.</p>
+
+<table>
+<tr><th>Availability</th><th>Downtime / year</th><th>Downtime / 30 days</th></tr>
+<tr><td>99%</td><td>3.65 days</td><td>7.2 hours</td></tr>
+<tr><td>99.9%</td><td>8.77 hours</td><td>43.8 minutes</td></tr>
+<tr><td>99.95%</td><td>4.38 hours</td><td>21.6 minutes</td></tr>
+<tr><td>99.99%</td><td>52.6 minutes</td><td>4.32 minutes</td></tr>
+<tr><td>99.999%</td><td>5.26 minutes</td><td>25.9 seconds</td></tr>
+</table>
+
+<h4>Serial and parallel composition</h4>
+<p>A request depending on three services in series is available only when all three are: 99.9% each gives 99.7%, not 99.9%. Redundancy helps only if failures are independent: two replicas at 99.9% give 99.9999% in theory, but a shared database, a shared deploy or a shared region makes them correlated, and the real number is closer to one replica. Compute the correlated case explicitly and assume correlation for anything that shares a dependency, a network path or a release process.</p>
+
+<h4>Durability is not availability</h4>
+<p>Durability is the probability that data survives, usually quoted per object per year; eleven nines means you should not lose an object to hardware failure. It says nothing about an operator deleting the wrong table, a bad migration or ransomware, which is why backups and retention are separate controls. State RPO, how much data you can lose, and RTO, how long until service returns, and test the restore because an unrestored backup is a hypothesis. The 3-2-1 rule, three copies on two media with one offsite, remains the cheapest durable design.</p>
+
+<h4>Error budgets</h4>
+<p>An error budget is the allowed failure: 100% minus the SLO, multiplied by the window. It turns reliability into a currency that product and operations can trade. Spend it on launches and experiments, and stop when it is gone. Alert on burn rate rather than instantaneous error, because a brief blip is not an incident and a slow drain is an incident even when every individual minute looks healthy.</p>
+
+<div class="codeWrap"><pre><code># Python - availability arithmetic
+MINUTES_PER_YEAR = 365 * 24 * 60
+MINUTES_PER_30D = 30 * 24 * 60
+
+def downtime(availability: float, minutes: int) -&gt; float:
+    return (1 - availability) * minutes
+
+for a in (0.99, 0.999, 0.9995, 0.9999, 0.99999):
+    print(f"{a:.5f}  {downtime(a, MINUTES_PER_YEAR):10.1f} min/year"
+          f"  {downtime(a, MINUTES_PER_30D):8.1f} min/30d")
+
+serial = 0.999 ** 3                 # three dependencies, all required
+parallel = 1 - (1 - 0.999) ** 2     # two independent replicas
+print(f"serial 3 x 99.9%: {serial:.6f}")
+print(f"2 replicas:       {parallel:.6f}")
+# Correlated replicas do no better than one: assume correlation when they
+# share a database, a deploy pipeline or a region.</code></pre></div>
+<h3 id="ch22-worksheet" data-toc>22.4 Estimation Worksheet</h3>
+<p class="topic-desc">A repeatable worksheet beats a clever estimate. The same six lines, with units and sources, let anyone challenge one assumption without redoing the whole model.</p>
+
+<h4>Inputs to collect</h4>
+<p>Users (DAU, MAU, growth), actions per user per day, payload size per action, retained bytes per action, peak factor, replication factor and retention. Put a unit and a source beside each. If a ratio cannot be sourced, give a range and mark it as an assumption to validate. The worksheet is a contract: a reviewer can change one input and see exactly which conclusion moves, which is the whole point of writing it down.</p>
+
+<h4>The six lines</h4>
+<p>Every estimate reduces to six lines: average QPS, peak QPS, storage per day, storage per year, bandwidth, and working set. Derive node counts and cost from those, never the other way around. Write each line with its formula rather than only its result, so a reader can see whether you divided by 86,400 or by 2.6 million. If two lines disagree about the unit, the disagreement is visible in the formula, which is exactly where you want to find it.</p>
+
+<h4>Sanity checks</h4>
+<p>Check units first, then orders of magnitude against a system you know. Do the writes fit one primary? Does the dataset fit in memory? Does the bandwidth exceed a NIC? Does the cost per request resemble a real cloud bill? A Fermi bound is enough: if your answer is a thousand times your intuition, one of the two is wrong, and it is worth discovering which before the design depends on it. Bounds are cheap; a wrong capacity plan is not.</p>
+
+<h4>A worked example</h4>
+<p>Take five million DAU, each doing ten feed reads and one write per day, a 5 KB read payload and a 1 KB write, retained for three years, peak factor four. Reads are 50 million per day, 579 rps average and 2,315 peak; writes are 5 million per day, 58 average and 232 peak. Storage is 5 million writes times 1 KB times 365 times 3, about 5.5 TB before replication, 16.4 TB at three copies. Peak read bandwidth is 2,315 times 5 KB, about 11.6 MB/s, comfortable for one 10 Gbps NIC but not for a single small service instance. Each line points at a different thing to scale.</p>
+
+<div class="codeWrap"><pre><code># Python - one worksheet, six lines, units included
+def estimate(dau: int, reads_per_user: int, writes_per_user: int,
+             read_kb: float, write_kb: float, peak: float,
+             retention_days: int, replicas: int) -&gt; dict:
+    day = 86_400
+    reads = dau * reads_per_user
+    writes = dau * writes_per_user
+    write_bytes = writes * write_kb * 1_000
+    return {
+        "read_rps_avg": reads / day,
+        "read_rps_peak": reads / day * peak,
+        "write_rps_avg": writes / day,
+        "write_rps_peak": writes / day * peak,
+        "storage_tb": write_bytes * retention_days * replicas / 1e12,
+        "egress_mb_s_peak": reads / day * peak * read_kb * 1_000 / 1e6,
+    }
+
+for k, v in estimate(5_000_000, 10, 1, 5, 1, 4, 365 * 3, 3).items():
+    print(f"{k:18s} {v:12,.1f}")</code></pre></div>
+
+<h3 id="ch22-components" data-toc>22.5 Component Selection Table</h3>
+<p class="topic-desc">A component table is not a shopping list. It is a record of which access pattern, consistency need and operational budget each choice serves, so the next person can tell whether the reason still holds.</p>
+
+<h4>Data stores</h4>
+<p>Postgres is the default for transactional data with joins and constraints; MySQL is its peer where the ecosystem or the team points there. Key-value stores at scale, such as DynamoDB, Cassandra or ScyllaDB, trade query flexibility for predictable single-key access and horizontal writes. Redis is a cache, a rate limiter and a lock, not a primary database. OpenSearch or Elasticsearch is for search and log analytics, not for source-of-truth records. ClickHouse, BigQuery or Snowflake answer analytical questions over events, and S3 holds blobs. Choose by access pattern and consistency need first, operational cost second.</p>
+
+<h4>Messaging and compute</h4>
+<p>Kafka for a retained, replayable log with ordered partitions; SQS for a simple managed queue with per-message visibility; RabbitMQ for routing and per-message acknowledgements at more modest throughput. Lambda for spiky, short, stateless handlers; Kubernetes for long-lived services with steady traffic and complex scaling; managed containers when you want neither control nor the on-call. A CDN is not optional for a global read path. The wrong choice is rarely the product; it is assuming one product must do everything.</p>
+
+<h4>How to read the table</h4>
+<p>For each candidate ask: what is the access pattern, what consistency does the flow need, what is the scale in three years, who operates it at 3am, and what does leaving cost? A component that is twenty percent cheaper and lacks the query you need is not cheaper. A managed service that costs more but removes an on-call rotation can be the best purchase in the design. Record the rejected options and the reason, because the same decision will be reopened in eighteen months by someone who never saw the original constraints.</p>
+
+<table>
+<tr><th>Need</th><th>Default</th><th>Alternatives</th><th>Choose the alternative when</th></tr>
+<tr><td>OLTP with joins and constraints</td><td>PostgreSQL</td><td>MySQL, Aurora, SQL Server</td><td>Team or vendor ecosystem already runs it</td></tr>
+<tr><td>Huge single-key write scale</td><td>DynamoDB</td><td>Cassandra, ScyllaDB</td><td>You need multi-region writes or very large datasets</td></tr>
+<tr><td>Cache, rate limit, locks</td><td>Redis</td><td>Valkey, Memcached</td><td>You only need a simple cache and want the simplest one</td></tr>
+<tr><td>Full-text search</td><td>OpenSearch</td><td>Elasticsearch, Postgres FTS</td><td>The corpus is small enough that an index in Postgres suffices</td></tr>
+<tr><td>Event log / streaming</td><td>Kafka</td><td>Pulsar, Kinesis, Redpanda</td><td>You need retention and replay, or a managed cloud stream</td></tr>
+<tr><td>Task queue</td><td>SQS</td><td>RabbitMQ, NATS</td><td>You need routing, priorities or per-message acks</td></tr>
+<tr><td>Analytics</td><td>ClickHouse or BigQuery</td><td>Snowflake, Spark on a lake</td><td>Your data already lives in that warehouse</td></tr>
+<tr><td>Blobs and backups</td><td>S3</td><td>GCS, Azure Blob</td><td>You are on another cloud or need a different consistency model</td></tr>
+<tr><td>Edge cache</td><td>CDN</td><td>Nginx/Varnish tier</td><td>Content is private or purge must be instant</td></tr>
+</table>
+
+<div class="codeWrap"><pre><code># compose.yaml - the local reference stack: truth, cache, blobs.
+# Kafka and OpenSearch are managed in production; add them locally only
+# when you are exercising that part of the design.
+services:
+  postgres:
+    image: postgres:18
+    environment: ["POSTGRES_PASSWORD=dev"]
+    ports: ["5432:5432"]
+  redis:
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+  minio:
+    image: minio/minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment: ["MINIO_ROOT_USER=dev", "MINIO_ROOT_PASSWORD=devdevdev"]
+    ports: ["9000:9000", "9001:9001"]</code></pre></div>
+
+<h3 id="ch22-tradeoffs" data-toc>22.6 Trade-Off Tables</h3>
+<p class="topic-desc">Every architecture is a set of bets about which cost you would rather pay. These tables make the bet explicit, so it can be reviewed when the constraints change.</p>
+
+<h4>Consistency and latency</h4>
+<p>Strong consistency costs coordination: a quorum or a single leader per key, which costs a network round trip and availability during a partition. Eventual consistency returns fast and pushes the cost into application logic, where it reappears as read-your-writes bugs and reconciliation jobs. Choose per flow: payment capture and inventory reservation need strong semantics; a product view count does not. A table of flows with a consistency statement is more useful than a global theoretical debate.</p>
+
+<h4>Coupling and operations</h4>
+<p>Synchronous calls are simpler to reason about and harder to live with, because a slow dependency becomes your latency. Asynchronous events decouple latency but add eventual consistency, ordering problems, duplicates and a dead-letter queue nobody watches. A monolith is cheaper to operate and harder to scale organisationally; microservices are the reverse. Managed services buy away operations at a price and a lock-in, while self-hosted buys control at the cost of on-call. There is no universally correct row, only a correct row for the constraints you wrote down.</p>
+
+<h4>Cost and performance</h4>
+<p>A cache reduces database load but adds invalidation and a second copy that can be wrong. A CDN cuts latency and egress cost but makes purge a design concern. A read replica scales reads but adds replication lag. Precomputation makes reads fast and writes complex; on-demand computation makes writes fast and reads expensive. Push notifications remove polling but require connection state; pull is simpler but scales with clients times interval. Pick from the ratio you measured, not the one you expect.</p>
+
+<table>
+<tr><th>Decision</th><th>Option A</th><th>Option B</th><th>Default and why</th></tr>
+<tr><td>Consistency</td><td>Strong</td><td>Eventual</td><td>Per flow; strong only where money or stock moves</td></tr>
+<tr><td>Communication</td><td>Synchronous HTTP</td><td>Async events</td><td>Sync on the customer path, async everywhere else</td></tr>
+<tr><td>Deployment</td><td>Monolith</td><td>Microservices</td><td>Modular monolith until a boundary has its own scaling or ownership need</td></tr>
+<tr><td>Operations</td><td>Managed</td><td>Self-hosted</td><td>Managed unless it is the core differentiator</td></tr>
+<tr><td>Reads</td><td>Cache</td><td>Read replica</td><td>Cache first; replica when queries need the primary's schema</td></tr>
+<tr><td>Media</td><td>CDN</td><td>Origin</td><td>CDN for anything public and cacheable</td></tr>
+<tr><td>Compute</td><td>Precompute</td><td>On demand</td><td>Precompute what is hot, compute the tail</td></tr>
+<tr><td>Notifications</td><td>Push</td><td>Pull</td><td>Push when the user is waiting, pull when they are not</td></tr>
+</table>
+
+<div class="codeWrap"><pre><code># consistency.yaml - decide per flow, not globally
+flows:
+  browse_product:
+    consistency: eventual
+    max_staleness_s: 60
+    source_of_truth: catalog
+  cart_update:
+    consistency: read_your_writes
+    partition_by: cart_id
+  inventory_reserve:
+    consistency: linearizable
+    mechanism: conditional_update
+  payment_authorize:
+    consistency: linearizable
+    mechanism: psp_idempotency_key
+  order_confirmation:
+    consistency: transactional
+    mechanism: outbox
+  analytics_views:
+    consistency: eventual
+    max_staleness_s: 3600</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch23-practice" data-toc>23 &middot; Appendix B: Fifty Practice Problems</h2>
+<p class="topic-desc">Practice is only useful when it is timed, written and graded. The fifty prompts below are grouped by how many independent concerns they force you to hold at once; the last section turns each attempt into a score and a next step.</p>
+
+<h3 id="ch23-beginner" data-toc>23.1 Beginner Problems</h3>
+<p class="topic-desc">The beginner set is about finishing a coherent design in twenty-five minutes: one dominant scale axis, one consistency story, one failure mode.</p>
+
+<h4>How the sets are organised</h4>
+<p>Fifteen beginner, fifteen intermediate and twenty advanced problems, ordered by the number of independent concerns rather than by technology. A beginner problem has one dominant scale axis and a clear consistency story. An intermediate one has two datastores and a failure mode that spans them. An advanced one has a hard invariant under contention, a multi-region question, or a cost constraint that rules out the obvious answer. The timeboxes are 25, 45 and 90 minutes. If you exceed the box, stop and grade what you have, because the interview is also timed and a finished sketch beats an unfinished masterpiece.</p>
+
+<h4>The fifteen beginner problems</h4>
+<ol>
+<li><strong>URL shortener</strong> - 100M links, 10:1 read:write, custom aliases, click counters.</li>
+<li><strong>Pastebin</strong> - create, fetch by id, optional expiry, 1 MB size limit, abuse controls.</li>
+<li><strong>Todo API</strong> - offline-capable clients, conflict resolution, per-user isolation.</li>
+<li><strong>Login and password reset</strong> - rate limits, single-use tokens, no account enumeration.</li>
+<li><strong>Image upload with thumbnails</strong> - object storage, async workers, deduplication by hash.</li>
+<li><strong>Blog with comments</strong> - moderation queue, spam signals, read-heavy traffic.</li>
+<li><strong>Notification service</strong> - email and SMS, retries, provider failover, preferences.</li>
+<li><strong>Game leaderboard</strong> - top 100 plus "where am I", millions of players.</li>
+<li><strong>Coupon service</strong> - single-use codes redeemed concurrently, no double discount.</li>
+<li><strong>Webhook receiver</strong> - signature verification, replay window, dead-letter queue.</li>
+<li><strong>Cron as a service</strong> - missed runs, timezones, overlap policy, failure alerts.</li>
+<li><strong>CSV import pipeline</strong> - large files, partial failure, resumability, validation errors.</li>
+<li><strong>Audit log</strong> - append-only, tamper-evident, queried by actor and time.</li>
+<li><strong>Feature flag service</strong> - fast evaluation at the edge, consistent after a change.</li>
+<li><strong>File metadata index</strong> - pagination, sorting, search on names, billions of rows.</li>
+</ol>
+
+<h4>Every answer starts with the same six lines</h4>
+<p>Users, requests per second average and peak, payload and retained bytes, latency target, consistency statement and availability target. Write them before drawing anything. A beginner answer that skips them cannot be graded, and an advanced answer that skips them is usually hiding a disagreement about the problem rather than solving it. The six lines take four minutes and save the other twenty-one.</p>
+
+<h4>Worked example: Pastebin</h4>
+<p>Requirements: create a paste, fetch it by id, optional expiry, abuse limits; 100M pastes at 10 KB average, read-heavy. Estimate: about 1 TB of paste bodies, 10M reads per day is 116 rps average. Design: keep metadata in Postgres, bodies in object storage, cache hot pastes in Redis, generate ids with a sequence encoded in base62 or a random 128-bit value. The interesting decisions are id generation (unguessable versus sequential), expiry (TTL plus a reaper), and abuse (size limit, rate limit, malware scan). The snippet below is the whole contract and the storage decision.</p>
+
+<div class="codeWrap"><pre><code># HTTP - the entire pastebin contract
+POST /v1/pastes
+Content-Type: text/plain
+Idempotency-Key: 3f9c2a1e
+Expires-In: 86400
+
+GET /v1/pastes/{id}
+
+-- PostgreSQL - metadata only; the body never goes in a row this hot
+CREATE TABLE pastes (
+  id         text PRIMARY KEY,          -- base62(sequence) or 128-bit random
+  object_key text NOT NULL,             -- body lives in S3
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  size_bytes int NOT NULL CHECK (size_bytes &lt;= 1048576)
+);
+CREATE INDEX pastes_expiry ON pastes (expires_at) WHERE expires_at IS NOT NULL;</code></pre></div>
+
+<h3 id="ch23-intermediate" data-toc>23.2 Intermediate Problems</h3>
+<p class="topic-desc">Intermediate problems add a second component and a real trade-off with no free option. You are expected to walk a sequence, name two failure paths, and say what the user sees in each.</p>
+
+<h4>What changes at the intermediate level</h4>
+<p>Two datastores, one cross-cutting failure mode, and a decision you must defend with numbers. Timebox 45 minutes: ten for requirements and estimate, fifteen for high-level design, fifteen for one deep dive, five for wrap-up. A sequence diagram is worth more than a component diagram here, because the interesting question is what happens between the second and third call, not which box exists.</p>
+
+<h4>The fifteen intermediate problems</h4>
+<ol>
+<li><strong>Home feed</strong> - fan-out on write versus read, celebrity users, ranking.</li>
+<li><strong>1:1 chat</strong> - ordering, delivery receipts, reconnect and backfill.</li>
+<li><strong>E-commerce catalog and search</strong> - projection freshness, facets, stale price.</li>
+<li><strong>Double-entry ledger</strong> - idempotency, invariant under retries, reconciliation.</li>
+<li><strong>Ride dispatch</strong> - geo-index, driver state, matching under contention.</li>
+<li><strong>Metrics dashboard ingestion</strong> - cardinality, downsampling, query latency.</li>
+<li><strong>Autocomplete</strong> - prefix index, ranking, freshness after catalog changes.</li>
+<li><strong>Distributed rate limiter</strong> - clock skew, Redis failure, multi-region.</li>
+<li><strong>Email queue with retries and DLQ</strong> - at-least-once, ordering, poison messages.</li>
+<li><strong>Multi-tenant SaaS</strong> - noisy neighbours, per-tenant isolation, migrations.</li>
+<li><strong>Session store</strong> - revocation, read latency, regional failover.</li>
+<li><strong>Video upload and transcode</strong> - resumable upload, idempotent jobs, CDN.</li>
+<li><strong>Price tracker with alerts</strong> - polling, deduplication, fan-out on change.</li>
+<li><strong>Inventory reservation</strong> - no oversell, TTL, expired reservation reaping.</li>
+<li><strong>API gateway</strong> - auth, quotas, config distribution, per-route timeouts.</li>
+</ol>
+
+<h4>Pick the deep dive before you draw</h4>
+<p>Each prompt names a tension. Choose the one you can make quantitative: the ledger's exactly-once problem, the feed's fan-out, the rate limiter's clock. A deep dive that stays qualitative ("we would use Kafka") scores below one that computes partitions, retention, consumer lag and what happens when the consumer falls a million messages behind. The interviewer is not checking whether you know the product name; they are checking whether you can size it and operate it.</p>
+
+<h4>Worked example: double-entry ledger</h4>
+<p>Every money movement is two or more rows that sum to zero, an account balance is a projection over those rows, and idempotency is a unique key on the transfer request. The invariant is checked inside the transaction that inserts the rows, not by a nightly report. The schema below is deliberately boring: signed amounts, one currency per transfer, an index for the per-transfer balance check, and a deferred constraint trigger that fails the commit if a transfer does not balance.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL - double-entry postings
+CREATE TABLE postings (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  transfer_id  uuid NOT NULL,
+  account_id   uuid NOT NULL,
+  amount_cents bigint NOT NULL CHECK (amount_cents &lt;&gt; 0), -- signed
+  currency     char(3) NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX postings_transfer ON postings (transfer_id);
+
+-- The invariant lives in the transaction, not in a nightly report.
+BEGIN;
+INSERT INTO transfers (id, idem_key, created_at)
+VALUES ($1, $2, now())
+ON CONFLICT (idem_key) DO NOTHING;
+
+INSERT INTO postings (transfer_id, account_id, amount_cents, currency)
+VALUES ($1, $3, -5000, 'USD'),
+       ($1, $4,  5000, 'USD');
+COMMIT;
+-- A deferred constraint trigger checks sum(amount_cents) = 0 per transfer
+-- at COMMIT, so no intermediate state is ever visible to another session.</code></pre></div>
+
+<h3 id="ch23-advanced" data-toc>23.3 Advanced Problems</h3>
+<p class="topic-desc">Advanced problems combine a hard invariant under contention with a second constraint, usually geography, cost or correctness of money. There is no complete answer in 90 minutes; there is a defended set of trade-offs.</p>
+
+<h4>What makes a problem advanced</h4>
+<p>One invariant that must hold under a hot key, one cross-region or cost constraint, and at least two plausible architectures whose trade-offs you must resolve with numbers. Timebox 90 minutes: ten for requirements, ten for estimates, twenty for high-level design, thirty-five for deep dives, fifteen for failure modes and wrap-up. Grading rewards a defended trade-off more than a fashionable component, because fashion is not a design decision.</p>
+
+<h4>The twenty advanced problems</h4>
+<ol>
+<li><strong>Global chat</strong> - WhatsApp-scale connections, delivery, ordering, presence.</li>
+<li><strong>Payment platform</strong> - authorisation, capture, refunds, settlement, reconciliation.</li>
+<li><strong>Multi-region order system</strong> - active-passive, RPO/RTO, regional failover.</li>
+<li><strong>Ticket sale</strong> - waiting room, hot inventory row, fairness, bots.</li>
+<li><strong>Web search engine</strong> - crawl, index, rank, serving, freshness.</li>
+<li><strong>Video platform</strong> - upload, transcode, CDN, recommendations at scale.</li>
+<li><strong>Ride-hailing</strong> - global dispatch, location streams, pricing, consistency.</li>
+<li><strong>News feed</strong> - fan-out, ranking, cold start, storage of edges.</li>
+<li><strong>Streaming service</strong> - encoding ladder, edge delivery, playback state.</li>
+<li><strong>File synchronisation</strong> - chunking, conflict resolution, metadata at scale.</li>
+<li><strong>Ad click aggregator</strong> - deduplication, budget enforcement, billing exactness.</li>
+<li><strong>Metrics TSDB</strong> - ingestion, cardinality, rollups, long-range queries.</li>
+<li><strong>Distributed job scheduler</strong> - leases, exactly-once effect, backlog.</li>
+<li><strong>Distributed SQL database</strong> - ranges, Raft, transactions, rebalancing.</li>
+<li><strong>Feature store</strong> - online/offline parity, point-in-time joins, freshness.</li>
+<li><strong>Core banking ledger</strong> - invariants, audit, multi-currency, disaster recovery.</li>
+<li><strong>Logistics tracking</strong> - GPS ingest, ETA, event history, geofences.</li>
+<li><strong>LLM inference gateway</strong> - quotas, streaming, provider failover, cost.</li>
+<li><strong>Collaborative editor</strong> - CRDT or OT, presence, offline merge, storage.</li>
+<li><strong>Observability pipeline</strong> - OTel fleet, sampling, cardinality control, retention.</li>
+</ol>
+
+<h4>Choosing where to go deep</h4>
+<p>Every advanced prompt contains one place where the naive design fails catastrophically: the hot partition in a ticket sale, the exactly-once aggregation in ad clicks, the tail latency in an LLM gateway. Go there. Sketch the naive version, show the failure with a number, then fix it and show the new bottleneck. That loop, naive to measured failure to fix to next limit, is the entire interview signal.</p>
+
+<h4>Worked example: ad click aggregation</h4>
+<p>Clicks arrive at 200k/s, per-campaign spend must stop an ad at its budget, and yesterday's invoice must be exact. The split is the lesson: a fast approximate counter for budget enforcement, and a durable deduplicated log for billing. Never let the approximate path decide money. The budget counter may be a few clicks stale and is reconciled downward against the exact hourly aggregate; the invoice is computed only from deduplicated rows.</p>
+
+<div class="codeWrap"><pre><code>-- Billing path: dedupe by click id, aggregate by hour, exactly-once effect.
+CREATE TABLE ad_clicks (
+  click_id    uuid PRIMARY KEY,
+  campaign_id uuid NOT NULL,
+  clicked_at  timestamptz NOT NULL,
+  cost_micros bigint NOT NULL
+);
+
+INSERT INTO ad_clicks (click_id, campaign_id, clicked_at, cost_micros)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (click_id) DO NOTHING;
+
+CREATE MATERIALIZED VIEW campaign_hourly AS
+SELECT campaign_id, date_trunc('hour', clicked_at) AS hour,
+       sum(cost_micros) AS spend
+FROM ad_clicks
+GROUP BY 1, 2;
+
+-- Budget path: a fast Redis counter that may be a few clicks stale,
+-- reconciled against campaign_hourly. Never the other way round.</code></pre></div>
+
+<h3 id="ch23-grade" data-toc>23.4 How to Grade an Answer</h3>
+<p class="topic-desc">An ungraded practice session trains confidence, not skill. The method below turns each attempt into a score per dimension, one thing to repeat and one thing to fix.</p>
+
+<h4>The 30-minute loop</h4>
+<p>Five minutes clarifying, five estimating, ten high-level, eight deep dive, two wrapping. The shape forces you to leave time to say what you would do next, which is itself a signal. At 45 and 90 minutes, scale the deep dive, not the requirements: more time spent on a vague problem is not more design, it is more diagram. Keep a visible timer and stop when it rings.</p>
+
+<h4>Five dimensions with anchors</h4>
+<p>Score 1 to 5 on requirements, estimation, data and API, scale and reliability, and communication. Anchor a 5 with observable behaviour: asks about consistency unprompted, computes a number that changes a decision, names a failure mode and its mitigation, draws a legible diagram, and states assumptions and open questions. Anchor a 3: covers the happy path, numbers roughly right, no explicit failure analysis. Anchor a 1: jumps straight to components with no requirements and no numbers.</p>
+
+<h4>Self-review questions</h4>
+<ul>
+<li>Did I state what is out of scope, and did the interviewer agree?</li>
+<li>Is every number labelled with a unit and a time window?</li>
+<li>Which single component fails first at ten times the load?</li>
+<li>What does the user see when the payment provider times out?</li>
+<li>Is every asynchronous consumer idempotent, and where is its DLQ?</li>
+<li>Did I distinguish a source of truth from a projection?</li>
+<li>What would I cut if the budget or team were halved?</li>
+<li>What did I not know, and how would I find out by Monday?</li>
+</ul>
+
+<h4>Tracking progress</h4>
+<p>Keep a log: date, prompt, time, score per dimension, one thing to repeat and one thing to fix. Re-run the same prompt after two weeks; improvement in the deep dive is the real signal. Rotate categories so you do not become excellent at chat and hopeless at ledgers. Always finish with a one-paragraph written summary, because the summary is what an interviewer remembers and what you will reread before the next attempt.</p>
+
+<div class="codeWrap"><pre><code># Python - turn a practice session into a comparable record
+DIMENSIONS = ("requirements", "estimation", "data_api",
+              "scale_reliability", "communication")
+WEIGHTS = (0.20, 0.20, 0.20, 0.25, 0.15)
+
+def grade(scores: dict[str, int]) -&gt; float:
+    assert set(scores) == set(DIMENSIONS)
+    assert all(1 &lt;= s &lt;= 5 for s in scores.values())
+    return sum(scores[d] * w for d, w in zip(DIMENSIONS, WEIGHTS)) * 20
+
+session = {"requirements": 3, "estimation": 2, "data_api": 4,
+           "scale_reliability": 2, "communication": 3}
+print(f"{grade(session):.0f}/100")  # 55/100: solid model, weak on failure</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch24-glossary" data-toc>24 &middot; Appendix C: Glossary and Further Reading</h2>
+<p class="topic-desc">Definitions as used throughout this guide, followed by a reading list that points at primary sources rather than summaries. Terms are grouped alphabetically; the reading list is grouped by what each source is good for.</p>
+
+<h3 id="ch24-glossary-am" data-toc>24.1 Glossary A–M</h3>
+<p class="topic-desc">The first half of the working vocabulary. Each definition is the one this guide uses, which is sometimes narrower than the industry's.</p>
+
+<h4>A–C</h4>
+<p><strong>ACID.</strong> Atomicity, Consistency, Isolation, Durability: the transaction properties a relational database advertises. Isolation is the one with levels and caveats; the other three are usually what you expect.</p>
+<p><strong>Availability.</strong> The fraction of time a service answers successfully over a window, measured at the user boundary. A ratio without a window is not a requirement.</p>
+<p><strong>Backpressure.</strong> A signal from a saturated consumer telling producers to slow down, through bounded queues, credits or explicit 429 and 503 responses. Without it a queue grows until it becomes an outage.</p>
+<p><strong>BASE.</strong> Basically Available, Soft state, Eventually consistent: the counterpoint to ACID for systems that choose availability under partition. It is a description, not a recipe.</p>
+<p><strong>Bloom filter.</strong> A probabilistic set-membership structure with no false negatives and possible false positives, using far less memory than the set. Used to skip disk reads for keys that certainly do not exist.</p>
+<p><strong>Bulkhead.</strong> Isolating resources such as connection pools, threads or memory per dependency or tenant so one failure cannot exhaust everything. Named after ship compartments.</p>
+<p><strong>Cache-aside.</strong> The application checks the cache, reads the source on a miss, and writes the value back. The common pattern; the hard parts are invalidation and stampede.</p>
+<p><strong>CAP.</strong> During a network partition a distributed system must choose between consistency and availability. The theorem says nothing about the non-partition case; PACELC covers that.</p>
+<p><strong>Circuit breaker.</strong> A state machine (closed, open, half-open) that stops calling a failing dependency, giving it time to recover and failing fast for callers.</p>
+<p><strong>Change data capture (CDC).</strong> Publishing row changes from the database's write-ahead log instead of dual-writing in application code. The foundation of reliable projections.</p>
+<p><strong>Consistency.</strong> A contract about which values a read may observe after a write: strong (linearizable), read-your-writes, monotonic reads, eventual. State it per flow.</p>
+<p><strong>CQRS.</strong> Command Query Responsibility Segregation: separate the write model from one or more read models, often with events between them. Valuable when the read shape differs radically from the write invariants; costly when applied to a CRUD screen.</p>
+
+<h4>D–F</h4>
+<p><strong>Dead-letter queue.</strong> A holding queue for messages a consumer could not process after retries. A DLQ nobody monitors is a data-loss mechanism with extra steps.</p>
+<p><strong>Durability.</strong> The probability that acknowledged data survives failures. Different from availability: replicas do not protect against deletion or corruption, backups do.</p>
+<p><strong>Event sourcing.</strong> Storing the sequence of state changes as the source of truth and deriving current state by replay. Excellent audit trail, expensive queries, mandatory snapshots.</p>
+<p><strong>Exactly-once effect.</strong> The practical goal: duplicate deliveries may happen, but their effect is applied once through idempotency keys and deduplication. Exactly-once delivery does not exist.</p>
+<p><strong>Fan-out.</strong> The number of downstream operations one request triggers. Write fan-out (push) makes reads cheap; read fan-out (pull) makes writes cheap. Celebrity users break either extreme.</p>
+<p><strong>Failure domain.</strong> The set of components that fail together: a process, a host, a rack, an availability zone, a region, a shared database, a deploy pipeline. Design redundancy across domains, not boxes.</p>
+<p><strong>Freshness.</strong> How stale a read may be. A cache objective is a freshness bound, not only a hit-rate target.</p>
+
+<h4>G–I</h4>
+<p><strong>Head-of-line blocking.</strong> A slow request blocking those behind it in the same queue or connection. Solved by separate pools, careful multiplexing or shedding.</p>
+<p><strong>Hot key.</strong> One partition or cache key receiving a disproportionate share of traffic. Mitigate with local caches, key salting, request coalescing or admission control.</p>
+<p><strong>Idempotency.</strong> A property of an operation that can be applied more than once with the same effect. Implemented with a unique key plus a stored result, not with hope.</p>
+<p><strong>Index.</strong> A structure that trades write cost and space for read speed. Every index is a maintained copy; an unused index is pure cost.</p>
+<p><strong>Isolation level.</strong> How concurrent transactions may interleave: read committed, repeatable read, serializable. Higher isolation costs concurrency and may abort transactions.</p>
+
+<h4>J–M</h4>
+<p><strong>Jitter.</strong> Randomness added to retries and timeouts so clients do not synchronise into a thundering herd. Full jitter usually beats fixed jitter.</p>
+<p><strong>Latency percentile.</strong> The value below which a fraction of requests fall: p50, p95, p99. Averages hide the tail users remember; always report the percentile and the sample size.</p>
+<p><strong>Leader election.</strong> Choosing one node to accept writes or coordinate work. It needs a quorum and a term, and without a fencing token an old leader can still write after losing the election.</p>
+<p><strong>Linearizability.</strong> The strongest single-object consistency: operations appear instantaneous in a real-time order consistent with the wall clock. What people usually mean by strong consistency.</p>
+<p><strong>Little's Law.</strong> L = &lambda; &times; W: items in the system equal arrival rate times time in system. Use it to size queues and pools, and to see why latency rises as utilisation approaches one.</p>
+<p><strong>Load shedding.</strong> Deliberately rejecting work when saturated, usually with 429 or 503, to protect the requests you can serve. Better than accepting everything and serving nothing well.</p>
+<p><strong>Materialized view.</strong> A stored query result maintained on write or refresh. It is a projection with a freshness contract; treat it like a cache, not like truth.</p>
+
+<div class="codeWrap"><pre><code># shell - retry safely: the same key makes the second attempt a no-op
+key="checkout-$(uuidgen)"
+for attempt in 1 2 3; do
+  curl -sS -X POST https://api.example.com/v1/payments/authorize \
+    -H "Idempotency-Key: $key" \
+    -H "Content-Type: application/json" \
+    -d '{"order_id":"ord_8f14","amount_cents":12900,"currency":"USD"}' \
+    &amp;&amp; break
+  sleep $((attempt * 2))
+done</code></pre></div>
+
+<h3 id="ch24-glossary-nz" data-toc>24.2 Glossary N–Z</h3>
+<p class="topic-desc">The second half, including the terms most often used loosely: quorum, stale read, tail latency and split brain.</p>
+
+<h4>N–P</h4>
+<p><strong>NoSQL.</strong> A family (document, key-value, wide-column, graph) rather than one thing. The shared trade is usually narrower query flexibility for scale or schema flexibility.</p>
+<p><strong>Observability.</strong> The ability to answer new questions about a system from its outputs: metrics, logs, traces, profiles. A dashboard is not observability; asking a question you did not anticipate is.</p>
+<p><strong>Outbox.</strong> Writing domain events into a table in the same transaction as the state change, then relaying them. Removes the dual-write failure window.</p>
+<p><strong>Partition.</strong> A subset of data or traffic (a shard), or a network split. Context decides; both meanings appear constantly.</p>
+<p><strong>Paxos.</strong> The family of consensus protocols for agreeing on one value despite crashes and message loss. Difficult to implement correctly; usually consumed through Raft, ZooKeeper or etcd.</p>
+<p><strong>Projection.</strong> A derived read model built from events or CDC. It can be rebuilt, and therefore should never be the only copy of anything.</p>
+
+<h4>Q–S</h4>
+<p><strong>Quorum.</strong> The minimum number of replicas that must participate in a read or write. With N replicas, W writes and R reads, W + R &gt; N guarantees the read set overlaps the latest write set.</p>
+<p><strong>Rate limiting.</strong> Controlling work per principal per window. Algorithms differ in burst behaviour and memory: token bucket, leaky bucket, sliding window.</p>
+<p><strong>Read replica.</strong> A copy serving reads. It scales reads but introduces replication lag, so read-your-writes needs routing or a sticky session.</p>
+<p><strong>Replication lag.</strong> The delay between a write on the primary and its visibility on a replica. It is a distribution, not a constant; monitor its percentiles.</p>
+<p><strong>RPO / RTO.</strong> Recovery point objective (how much data you may lose) and recovery time objective (how long until service returns). Both must be measured by a restore drill.</p>
+<p><strong>Saga.</strong> A long-running business transaction made of local transactions with compensating actions, orchestrated or choreographed. Not a distributed rollback.</p>
+<p><strong>Sharding.</strong> Splitting data across partitions by a key. The design questions are the key, the rebalancing strategy and the cross-shard queries you refuse to support.</p>
+<p><strong>SLO / SLI / SLA.</strong> Service level indicator (measurement), objective (internal target), agreement (external contract with consequences). The SLO should be stricter than the SLA.</p>
+<p><strong>Split brain.</strong> Two nodes both believing they are leader, usually after a partition. Prevent it with quorums and fencing tokens, not with a heartbeat and hope.</p>
+<p><strong>Stale read.</strong> A read returning an older version. Sometimes harmless, sometimes a support ticket; decide per flow and bound it explicitly.</p>
+
+<h4>T–V</h4>
+<p><strong>Tail latency.</strong> The high percentiles, p99 and beyond. It dominates fan-out because a request waits for its slowest dependency.</p>
+<p><strong>Throughput.</strong> Work completed per unit time. Improving latency does not always improve throughput; they are linked through concurrency and queueing.</p>
+<p><strong>Two-phase commit.</strong> A coordinator asks all participants to prepare, then to commit. Correct but blocking: a coordinator failure can leave participants holding locks.</p>
+<p><strong>Vector clock.</strong> A per-node logical clock used to detect causality and concurrent updates. Used for conflict detection, not for ordering by wall time.</p>
+
+<h4>W–Z</h4>
+<p><strong>Write-ahead log.</strong> An append-only log of changes written before the data pages. It provides durability and crash recovery, and it is the source CDC reads.</p>
+<p><strong>Zero trust.</strong> The principle that network location grants no authority: every request is authenticated and authorised. Its practical form is mTLS, short-lived credentials and policy.</p>
+<p><strong>Zone / region.</strong> An availability zone is a failure-isolated datacenter group within a region; a region is a geographic cluster. Latency and compliance both depend on the distinction.</p>
+
+<div class="codeWrap"><pre><code># Python - quorum arithmetic: W + R &gt; N is what makes a read see the write
+def quorum(n: int, w: int, r: int) -&gt; bool:
+    return w + r &gt; n and w &gt; n / 2 and r &gt;= 1
+
+for n, w, r in [(3, 2, 2), (3, 1, 1), (5, 3, 3), (5, 1, 4)]:
+    print(f"N={n} W={w} R={r}  safe={quorum(n, w, r)}")
+
+# N=3 W=2 R=2  safe=True   (write majority, read majority, they overlap)
+# N=3 W=1 R=1  safe=False  (a read can miss the only copy of the latest write)
+# N=5 W=3 R=3  safe=True
+# N=5 W=1 R=4  safe=False (W + R = 5 is not greater than N = 5)</code></pre></div>
+
+<h3 id="ch24-reading" data-toc>24.3 Reading List</h3>
+<p class="topic-desc">A short list of sources that repay re-reading, chosen for accuracy rather than fashion. Read one book, one paper and one postmortem at a time, and apply each to a system you can see.</p>
+
+<h4>Foundations: books</h4>
+<p>Start with the books that explain mechanisms rather than those that collect interview answers. Mechanisms survive a change of framework; a diagram of someone else's system does not.</p>
+<ul>
+<li><em>Designing Data-Intensive Applications</em> - Martin Kleppmann (O'Reilly). The best single map of storage, replication, partitioning and distributed reasoning.</li>
+<li><em>Database Internals</em> - Alex Petrov (O'Reilly). B-trees, LSM trees, WALs and distributed storage in enough detail to reason about performance.</li>
+<li><em>Site Reliability Engineering</em> and <em>The Site Reliability Workbook</em> - Betsy Beyer et al. (O'Reilly). SLOs, error budgets and operations as an engineering discipline.</li>
+<li><em>Release It!</em> - Michael Nygard (Pragmatic Bookshelf). Circuit breakers, bulkheads, stability patterns, and the vocabulary the industry still uses.</li>
+<li><em>Building Microservices</em> - Sam Newman (O'Reilly, 2nd edition). Boundaries, deployment and the organisational cost of distribution.</li>
+<li><em>Understanding Distributed Systems</em> - Roberto Vitillo. A compact, practical tour from RPC to consensus to observability.</li>
+<li><em>Fundamentals of Software Architecture</em> - Mark Richards and Neal Ford (O'Reilly). Architecture characteristics, trade-offs and the soft skills of decisions.</li>
+<li><em>Patterns of Enterprise Application Architecture</em> - Martin Fowler (Addison-Wesley). Older than most of the stack, still the clearest catalog of application-layer patterns.</li>
+</ul>
+
+<h4>Papers that changed practice</h4>
+<p>Papers are where the constraints are honest. Read the evaluation section first: it tells you what the authors measured and what they chose not to.</p>
+<ul>
+<li><em>Dynamo: Amazon's Highly Available Key-value Store</em> (SOSP 2007). Consistent hashing, vector clocks and always-write availability.</li>
+<li><em>Spanner: Google's Globally-Distributed Database</em> (OSDI 2012). TrueTime and externally consistent transactions at global scale.</li>
+<li><em>In Search of an Understandable Consensus Algorithm</em> (Raft, USENIX ATC 2014). Consensus you can actually implement and teach.</li>
+<li><em>The Google File System</em> (SOSP 2003) and <em>Bigtable</em> (OSDI 2006). The storage lineage behind most analytical systems.</li>
+<li><em>MapReduce: Simplified Data Processing on Large Clusters</em> (OSDI 2004). The batch model and its shuffle.</li>
+<li><em>Kafka: a Distributed Messaging System for Log Processing</em> (NetDB 2011). Why the log beats the queue for replayable pipelines.</li>
+<li><em>The Tail at Scale</em> - Jeffrey Dean and Luiz Barroso (CACM 2013). Why p99 dominates fan-out and what hedging buys.</li>
+<li><em>A comprehensive study of Convergent and Commutative Replicated Data Types</em> - Shapiro et al. (INRIA 2011). The CRDT foundations.</li>
+<li><em>Amazon Aurora: Design Considerations for High Throughput Cloud-Native Relational Databases</em> (SIGMOD 2017). Log-as-the-database and storage separation.</li>
+<li><em>A Critique of ANSI SQL Isolation Levels</em> - Berenson et al. (SIGMOD 1995). Why "repeatable read" means different things in different engines.</li>
+<li><em>Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services</em> - Gilbert and Lynch (SIGACT News 2002). The proof behind CAP.</li>
+<li><em>Consistency Tradeoffs in Modern Distributed Database System Design</em> - Daniel Abadi (IEEE Computer 2012). PACELC.</li>
+<li><em>Sagas</em> - Garcia-Molina and Salem (SIGMOD 1987). The original compensation argument.</li>
+<li><em>ZooKeeper: Wait-free coordination for Internet-scale systems</em> (USENIX ATC 2010). Coordination as a primitive.</li>
+</ul>
+
+<h4>Engineering blogs and public postmortems</h4>
+<p>Postmortems are the cheapest way to borrow someone else's outage. Prefer write-ups that include the timeline, the detection gap and the contributing factors, and read the "what went well" section as carefully as the failure.</p>
+<ul>
+<li><strong>AWS Builders' Library</strong> - short, operational essays on retries, timeouts, idempotency and cell-based architectures.</li>
+<li><strong>Cloudflare, Netflix TechBlog, Uber Engineering, Stripe, Shopify, Discord and Meta engineering</strong> - production write-ups across networking, storage, payments and real-time systems.</li>
+<li><strong>Jepsen analyses</strong> - Kyle Kingsbury's reports are the reason "supports transactions" now needs a footnote.</li>
+<li><strong>Marc Brooker's blog</strong> - precise essays on distributed systems, databases and the cost of coordination.</li>
+<li><strong>Dan Luu's posts</strong> - latency, hardware and the gap between benchmarks and production.</li>
+<li><strong>The Morning Paper archive</strong> - Adrian Colyer's summaries, useful for choosing which paper to read in full.</li>
+<li><strong>Google SRE incident reports and the major cloud postmortem archives</strong> - compare the detection time with the mitigation time.</li>
+</ul>
+
+<h4>Standards, courses and primary documentation</h4>
+<p>When a blog post and a specification disagree, the specification wins. Keep the primary sources for the few areas you actually depend on.</p>
+<ul>
+<li><strong>RFC 9110-9114</strong> (HTTP semantics, HTTP/1.1, HTTP/2, HTTP/3), <strong>RFC 8446</strong> (TLS 1.3), <strong>RFC 9000</strong> (QUIC).</li>
+<li><strong>OpenTelemetry documentation</strong> - traces, metrics, logs and the collector pipeline.</li>
+<li><strong>PostgreSQL and Kubernetes documentation</strong> - the reference manuals are better than most tutorials, especially for isolation and scheduling.</li>
+<li><strong>OWASP Top 10 and ASVS</strong> - the security baseline for application and API reviews.</li>
+<li><strong>AWS Well-Architected Framework</strong> and equivalent cloud frameworks - a checklist for trade-offs, not a religion.</li>
+<li><strong>MIT 6.5840 (formerly 6.824), Distributed Systems</strong> - lectures and labs that make Raft and fault tolerance concrete.</li>
+</ul>
+
+<div class="codeWrap"><pre><code># reading-queue.yaml - a list with a reason, a status and a revisit date
+books:
+  - title: Designing Data-Intensive Applications
+    author: Martin Kleppmann
+    why: durable mental model for storage and replication
+    status: reading
+    revisit_after: 2027-06-01
+  - title: Database Internals
+    author: Alex Petrov
+    why: explain query plans and LSM write amplification
+    status: queued
+papers:
+  - title: The Tail at Scale
+    venue: CACM 2013
+    why: hedged requests and fan-out tail math
+    status: read
+    revisit_after: 2027-03-01
+postmortems:
+  - source: public cloud incident archive
+    why: compare detection time with mitigation time
+    status: monthly</code></pre></div>
+
+<h3 id="ch24-current" data-toc>24.4 Keeping Current</h3>
+<p class="topic-desc">Specific products change every year; mechanisms change every decade. A sustainable routine spends most of its time on mechanisms and only enough on products to know which ones still exist.</p>
+
+<h4>Sources that age well</h4>
+<p>Prefer primary sources: specifications, official documentation and changelogs, papers, and public postmortems. Blog posts summarise and drift, and a tutorial written for version 2 quietly becomes wrong in version 6. When you must rely on a secondary source, check its date and the version it targeted. When a product claim matters, go to the changelog; when a protocol claim matters, go to the RFC.</p>
+
+<h4>A quarterly routine</h4>
+<p>Ninety minutes every quarter: re-read one system's architecture document, update your latency and cost numbers, check the changelog of one dependency you rely on, re-run an old estimate with today's prices, and delete one source that no longer earns its place. The goal is not to read everything new; it is to notice when the world has moved under a decision you made. Write the result as a one-line diff to your notes, because "still true" is also a useful finding.</p>
+
+<h4>Reading with a purpose</h4>
+<p>Start with a question you actually have, choose one source, write a one-page note in your own words, and apply it to a system you can see. Spaced repetition is for definitions and numbers; it is wasted on essays. If a paper takes more than an hour, read the abstract, the figures and the evaluation first, and only then decide whether the whole thing deserves the time. A reading list is a tool, not a personality.</p>
+
+<h4>Doing over reading</h4>
+<p>The fastest way to understand a mechanism is to break it on purpose: add 200 ms of latency with <code>tc</code>, kill a Redis node, expire a certificate, fill a queue, run a query with and without an index. Keep a lab notebook with the command, the observation and the explanation. The exercises in this guide are the same idea at a larger scale; the difference between someone who has read about backpressure and someone who has watched a queue grow is a week of evenings.</p>
+
+<div class="codeWrap"><pre><code># Python - flag benchmark numbers that are too old to trust
+from datetime import date
+
+BENCHMARKS = {
+    "same_az_rtt_ms": date(2025, 3, 1),
+    "nvme_random_read_us": date(2024, 9, 1),
+    "cross_region_rtt_ms": date(2026, 10, 12),
+}
+TODAY = date(2026, 12, 20)
+MAX_AGE_DAYS = 180
+
+for name, measured in BENCHMARKS.items():
+    age = (TODAY - measured).days
+    flag = "STALE" if age &gt; MAX_AGE_DAYS else "ok"
+    print(f"{name:22s} {age:4d} days  {flag}")</code></pre></div>
+</section>
+
+

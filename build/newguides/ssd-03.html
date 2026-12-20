@@ -1,0 +1,529 @@
+<section class="chapter">
+<h2 id="ch5-caching" data-toc>5 &middot; Day 5: Caching Strategies</h2>
+<p class="topic-desc">A cache is a bet that the same answer will be asked for again before it changes. This chapter covers where to place that bet, which read and write patterns keep it honest, how eviction and invalidation decide what it actually remembers, what happens when it fails under load, and how to prove it is worth its memory.</p>
+
+<h3 id="ch5-where-caches-belong" data-toc>5.1 Where Caches Belong</h3>
+<p class="topic-desc">Every request already passes through several caches before your code runs. Placement is a decision about latency, hit ratio, blast radius and who is allowed to invalidate.</p>
+
+<h4>The hierarchy you already have</h4>
+<p>A single page view can touch the browser's HTTP cache, a CDN edge, a TLS-terminating proxy, an in-process object cache, Redis, the database's buffer pool, the operating system's page cache and the CPU's L1/L2/L3. Capacity grows as you move away from the CPU, latency grows with it, and freshness gets harder to guarantee. The buffer pool is a cache you do not get to purge; the browser cache is one you can only ask to purge. Recognising the layers you already depend on prevents adding a sixth one that duplicates a fifth.</p>
+
+<h4>Placement decides who can invalidate</h4>
+<p>The closest caches give the best latency and the least control. A browser entry might live for a year because you set <code>immutable</code> on a fingerprinted asset; you cannot recall it, so the asset's name must change instead. A CDN purge is an API call but propagates over seconds to minutes across points of presence. An application cache is a <code>DEL</code> away, but every instance of your service may also hold a local copy that nobody else can see. A shared cache in front of the database is the sweet spot for most read-heavy services: one copy, purgeable, and close enough to matter.</p>
+
+<h4>Cache derived data, not the source of truth</h4>
+<p>Cache things you can rebuild: rendered fragments, join results, expensive aggregates, third-party responses, hot rows. Do not let a cache become the only home of a value. If losing the cache would lose data, it is not a cache; it is a primary store with unusual durability settings. The test is simple: can you drop the whole keyspace at 03:00 and have the system recover, slower but correct? If not, fix the data model before tuning the cache.</p>
+
+<h4>What placement costs</h4>
+<p>Every cache adds a copy that can disagree with its source, a failure mode where it is empty or wrong, and operational surface: eviction alarms, memory limits, warmup after deploy. The benefit is latency and origin offload, both of which are measurable. The right question is not "where can I add a cache?" but "which read is expensive, repeated, and tolerant of staleness?" The next sections answer the repetition and staleness parts.</p>
+
+<div class="codeWrap"><pre><code># two-tier read path: a 5 s local TTL in front of a shared Redis cache
+import json
+import redis
+from cachetools import TTLCache
+
+local = TTLCache(maxsize=10_000, ttl=5)          # bounded staleness per process
+shared = redis.Redis(host="cache.internal", decode_responses=True)
+
+def get_product(pid: str) -> dict:
+    if (raw := local.get(pid)) is not None:
+        return json.loads(raw)                   # ~100 ns: no network
+    raw = shared.get(f"product:{pid}")
+    if raw is None:
+        return load_from_db(pid)                # caller decides whether to fill
+    local[pid] = raw                            # 5 s cap on cross-process staleness
+    return json.loads(raw)</code></pre></div>
+
+<h3 id="ch5-cache-patterns" data-toc>5.2 Cache Patterns</h3>
+<p class="topic-desc">Read and write paths have to agree on who owns the cache. The four classic patterns differ mainly in which failures they can absorb and how stale the data can get.</p>
+
+<h4>Cache-aside (lazy loading)</h4>
+<p>The application checks the cache, reads the database on a miss, and fills the cache. It caches only what is requested, survives a cache outage by degrading to the database, and keeps the cache out of the write path. The costs are a slow first request per key, a cold start after eviction, and a read-fill race with concurrent writers: a reader can fetch an old row, a writer can commit and delete the key, and then the reader writes the old value back. The fix is not a shorter TTL; it is ordering discipline, versioned keys or CDC-driven invalidation (5.4).</p>
+
+<h4>Read-through and write-through</h4>
+<p>Read-through moves the fill into the cache layer: the application asks the cache, and the cache loads from the database on a miss. Write-through updates the cache and the database in the same call. The pair gives read-after-write consistency for the cached key at the price of write latency and caching rows that may never be read again. It also makes the cache part of the write's critical path, so a cache outage becomes a write outage rather than a slow read. Write-through suits small, hot, frequently rewritten working sets, not millions of one-shot records.</p>
+
+<h4>Write-behind (write-back)</h4>
+<p>Writes land in the cache and are flushed to the database asynchronously, often coalescing several updates into one. That gives very low write latency and absorbs write bursts, but it reintroduces the durability question the cache was supposed to avoid: if the cache node dies before the flush, the writes are gone. Use it for counters, presence and metrics where losing the last seconds is acceptable, or make the write-ahead path durable first. It is a poor fit for money, inventory or anything a user expects to have kept.</p>
+
+<h4>Choosing, and the update-versus-delete rule</h4>
+<p>The most common production bug in this area is not picking the wrong pattern; it is updating the cache on write instead of deleting it. A cache filled by concurrent readers can be overwritten with an older value after the write, and no TTL saves you from serving that until it expires. Deleting forces the next read to fetch the truth at the cost of one database read per write. When reads dominate writes that is cheap; when writes dominate, a precomputed or write-through cache is the better shape.</p>
+
+<div class="table-scroll"><table>
+<thead><tr><th>Pattern</th><th>Who fills</th><th>Write path</th><th>Staleness window</th><th>Cache outage means</th></tr></thead>
+<tbody>
+<tr><td>Cache-aside</td><td>Application</td><td>Database, then delete</td><td>TTL or until invalidation</td><td>Slower reads, still correct</td></tr>
+<tr><td>Read-through</td><td>Cache library or proxy</td><td>Database, then delete</td><td>Same as aside</td><td>Read path fails or falls back</td></tr>
+<tr><td>Write-through</td><td>Cache on read</td><td>Cache and database synchronously</td><td>Near zero for the key</td><td>Writes fail or slow down</td></tr>
+<tr><td>Write-behind</td><td>Cache on read</td><td>Cache, flushed later</td><td>Near zero for reads, unbounded durability risk</td><td>Unflushed writes are lost</td></tr>
+</tbody>
+</table></div>
+
+<div class="codeWrap"><pre><code>// cache-aside write path: delete after commit, never update in place
+async function renameProduct(id: string, name: string) {
+  const row = await db.product.update({ where: { id }, data: { name } });
+  await redis.del(`product:${id}`);                     // next read refills
+  await redis.publish("cache:purge", `product:${id}`);  // fan out to local tiers
+  return row;
+}
+
+async function readProduct(id: string) {
+  const hit = await redis.get(`product:${id}`);
+  if (hit) return JSON.parse(hit);
+  const row = await db.product.findUniqueOrThrow({ where: { id } });
+  // SET NX narrows the stale-fill window but does not close it: a reader
+  // that fetched before the commit still wins when the key is absent.
+  await redis.set(`product:${id}`, JSON.stringify(row), { EX: 300, NX: true });
+  return row;
+}</code></pre></div>
+
+<h3 id="ch5-eviction-admission" data-toc>5.3 Eviction and Admission Policies</h3>
+<p class="topic-desc">A cache with a memory limit is always deciding what to forget. The policy determines whether that decision protects the working set or lets one scan destroy it.</p>
+
+<h4>LRU and its approximations</h4>
+<p>True LRU needs a doubly linked list on every access, which is expensive in a concurrent server. Redis approximates it by sampling a handful of keys and evicting the oldest among them (<code>maxmemory-samples</code>, default 5); raising the sample size improves accuracy and costs CPU. The classic LRU failure is a sequential scan: one report that touches a million rows evicts everything hot. LRU also has no memory of frequency, so a key accessed once a second since boot looks identical to a key accessed once, if the latter was touched more recently.</p>
+
+<h4>Frequency: LFU, TinyLFU and W-TinyLFU</h4>
+<p>LFU keeps the popular keys but suffers from stale popularity: last week's viral product stays pinned forever unless the counters decay. Redis's LFU uses an 8-bit logarithmic counter with periodic decay, tuned by <code>lfu-log-factor</code> and <code>lfu-decay-time</code>. Caffeine (Java) uses W-TinyLFU: a small admission window plus a segmented main region, with a count-min sketch deciding whether a newcomer is worth more than the victim. For skewed, Zipfian access patterns it beats LRU by a wide margin on hit ratio at the same memory, and the cost is a few hashes per access. For uniform or scan-heavy access the difference is small, and the simpler policy is easier to reason about.</p>
+
+<h4>TTL is not eviction</h4>
+<p>Expiry removes keys that are too old; eviction removes keys when memory is full. They interact badly when configured carelessly. With <code>volatile-lru</code>, only keys that carry a TTL are candidates: if the cache fills with non-expiring keys, Redis has nothing to evict and starts returning OOM errors to writes. <code>allkeys-lru</code> or <code>allkeys-lfu</code> is the safe default for a pure cache. Also jitter your TTLs: a batch of 50,000 keys written at the same second expires at the same second, which turns a warm cache into a cliff (5.5).</p>
+
+<h4>Admission is the other half</h4>
+<p>Eviction asks what to remove; admission asks whether a new item should enter at all. Admitting every miss lets a scan or a crawler flush the working set even with a perfect eviction policy. Frequency-based admission (TinyLFU, doorkeeper filters) rejects the newcomer until it proves itself. Size-aware policies go further and weigh cost in bytes, so a 10 MB blob does not displace ten thousand hot small objects. In Redis, check <code>MEMORY USAGE</code> and consider large-key alarms before blaming the eviction policy.</p>
+
+<div class="codeWrap"><pre><code># redis-cli: is eviction actually happening, and to whom?
+127.0.0.1:6379> INFO memory
+used_memory_human:3.84G
+maxmemory_human:4.00G
+127.0.0.1:6379> INFO stats
+evicted_keys:1842231
+keyspace_hits:88123440
+keyspace_misses:12004333
+127.0.0.1:6379> CONFIG SET maxmemory-policy allkeys-lfu
+OK
+127.0.0.1:6379> OBJECT FREQ product:42
+31</code></pre></div>
+
+<h3 id="ch5-invalidation" data-toc>5.4 Invalidation</h3>
+<p class="topic-desc">Every cache is wrong eventually. Invalidation is how you choose when, and the ordering hazards are where correctness actually lives.</p>
+
+<h4>TTL as the default strategy</h4>
+<p>A TTL bounds staleness by time instead of by event, which is exactly right when the data has a natural freshness window: a product page can be a minute old, a stock quote cannot. Pick the TTL from the product's tolerance for stale reads, not from what the cache can bear. Short negative TTLs (5.6) keep misses cheap for keys that do not exist. The weakness is that TTL is unaware of writes: the value stays stale for the rest of the window after a change, and the same window governs every key regardless of how often it changes.</p>
+
+<h4>Explicit delete and its ordering hazards</h4>
+<p>Delete after the database commit, never before: a delete first leaves a window in which a concurrent read repopulates the key with the pre-commit value, and that value now has a full TTL. Even delete-after-commit leaves the read-fill race described in 5.2. The delayed double delete (delete, commit, wait, delete again) is a heuristic that closes most of the window at the cost of a delay; it fails when the read takes longer than the delay and does nothing for updates from other services. If correctness matters, prefer versioned keys or change-data-capture over heuristics.</p>
+
+<h4>Change-data-capture and event-driven purge</h4>
+<p>If the database's commit log is the authoritative record of change, purge from the log rather than from application code. A CDC pipeline (Debezium or a native logical replication reader) publishes row-level changes after commit, in commit order, exactly once per change; a small consumer deletes the corresponding cache keys and broadcasts the purge to local tiers. This catches writes from every service, migrations, and a DBA's manual <code>UPDATE</code>. The costs are a new pipeline to operate, a lag that becomes the staleness window, and the need to handle tombstones and schema changes. Because purge is idempotent, replay is safe.</p>
+
+<h4>Versioned and immutable keys</h4>
+<p>Instead of invalidating a value, change its name. A row with a version column is cached as <code>product:42:v7</code>; a write increments the version, so readers miss the old key and fill the new one, and the old entry ages out. There is no delete race at all, and CDN surrogate keys work the same way for HTML. The price is memory for dead versions, an indirection read for the current version, and needing every writer to bump the version. Content-addressed assets take this to its logical end: the hash in the filename is the version, and invalidation becomes impossible to get wrong.</p>
+
+<div class="codeWrap"><pre><code>-- the row carries its own version; readers key the cache by it
+UPDATE products
+   SET name = $1,
+       version = version + 1,
+       updated_at = now()
+ WHERE id = $2
+RETURNING id, version;</code></pre></div>
+
+<div class="codeWrap"><pre><code># CDC relay (e.g. Debezium -> Kafka): purge after the commit, idempotently
+def on_change(evt: dict) -> None:
+    if evt["op"] not in ("c", "u", "d"):
+        return
+    key = f'{evt["table"]}:{evt["key"]["id"]}'
+    redis.delete(key)
+    redis.publish("cache:purge", key)   # local tiers drop their copy too</code></pre></div>
+
+<h3 id="ch5-stampede-penetration-avalanche" data-toc>5.5 Stampede, Penetration and Avalanche</h3>
+<p class="topic-desc">The three ways a cache stops helping exactly when it matters most. They look alike from the origin's perspective and need different fixes.</p>
+
+<h4>Stampede: one hot key, many waiters</h4>
+<p>When a popular key expires, every request that misses it goes to the database at once. A key serving 20,000 requests per second can turn into 20,000 identical queries in the milliseconds after expiry. Mitigations, in order of preference: serve stale while one request refreshes (<code>stale-while-revalidate</code> at the edge, a stale flag in the value); recompute early with probability rising as expiry approaches (XFetch); and coalesce with a distributed lock so only one waiter computes. Locks have their own failure modes: a lock TTL shorter than the query serializes badly, a crashed holder stalls everyone until expiry, and a lock that is never released turns a cache miss into an outage. Prefer serving stale to blocking.</p>
+
+<h4>Penetration: misses for keys that do not exist</h4>
+<p>Requests for nonexistent ids always miss, so a bot enumerating <code>/product/999999</code> goes straight to the database every time. Negative caching (store a tombstone with a short TTL) handles the repeated case; a Bloom filter on existing keys rejects the first request for an impossible id without touching the database, at the cost of false positives (never false negatives) and a filter that must be rebuilt as data changes. Input validation and rate limiting are cheaper still: an id that does not parse should never reach a cache at all.</p>
+
+<h4>Avalanche: mass expiry or a dead cache</h4>
+<p>If many keys share an expiry time, or a cache node restarts empty, the origin receives the entire working set at once. Jitter TTLs at write time; warm the cache before taking traffic after a failover; use consistent hashing so losing one node moves only its share of keys, not all of them. When the cache is simply gone, the origin must survive the cliff: bounded concurrency at the origin, a circuit breaker that sheds instead of melting, and a degraded response that is still correct. An unbounded retry loop against a recovering cache is how a five-minute outage becomes an hour.</p>
+
+<h4>Testing the failure modes</h4>
+<p>These bugs are invisible in normal operation and obvious under load. Kill Redis during a peak-traffic test and watch origin QPS, p99 and error rate; expire a hot key deliberately; request a million nonexistent ids. If the origin survives without shedding, the design is done. If it does not, the cache was carrying the system, and the fix belongs in the origin's protection, not in a bigger cache.</p>
+
+<div class="codeWrap"><pre><code>import json, math, random, time
+import redis
+
+r = redis.Redis()
+
+def should_recompute(expires_at: float, recompute_s: float, beta: float = 1.0) -> bool:
+    # XFetch: recompute earlier as expiry approaches, more eagerly when a
+    # miss would be expensive (Vattani, Chierichetti, Lowenstein, Panconesi).
+    return time.time() - recompute_s * beta * math.log(random.random()) >= expires_at
+
+def get(key: str, ttl: int = 300) -> dict:
+    raw = r.get(key)
+    if raw:
+        val = json.loads(raw)
+        if not should_recompute(val["expires"], recompute_s=0.2):
+            return val["data"]
+        # refresh in the background; this request still gets the old value
+        if r.set(f"lock:{key}", "1", nx=True, px=2_000):
+            try:
+                data = load_from_db(key)
+                r.set(key, json.dumps({"data": data, "expires": time.time() + ttl}), ex=ttl * 2)
+            finally:
+                r.delete(f"lock:{key}")
+        return val["data"]
+    # cold miss: one waiter computes, the rest retry briefly
+    if r.set(f"lock:{key}", "1", nx=True, px=5_000):
+        try:
+            data = load_from_db(key)
+            r.set(key, json.dumps({"data": data, "expires": time.time() + ttl}), ex=ttl * 2)
+            return data
+        finally:
+            r.delete(f"lock:{key}")
+    for _ in range(20):
+        time.sleep(0.05)
+        if (raw := r.get(key)):
+            return json.loads(raw)["data"]
+    return load_from_db(key)   # last resort; guard the origin with a breaker</code></pre></div>
+
+<h3 id="ch5-http-cdn" data-toc>5.6 HTTP and CDN Caching</h3>
+<p class="topic-desc">The largest cache in most systems is not yours: it is the browser and the CDN. HTTP headers are the API, and small mistakes there cost more than any Redis tuning.</p>
+
+<h4>Freshness: Cache-Control and Expires</h4>
+<p><code>max-age</code> is the freshness lifetime in seconds for any cache. <code>s-maxage</code> overrides it for shared caches (CDN, proxy), which is how you keep a response 10 minutes at the edge and 60 seconds in the browser. <code>public</code> and <code>private</code> decide whether a shared cache may store it at all; anything personalised must be <code>private</code> or <code>no-store</code>. The two most misunderstood directives: <code>no-cache</code> does not mean "do not cache", it means "cache may store, but must revalidate before reuse"; <code>no-store</code> means "do not write it to disk at all". <code>must-revalidate</code> forbids serving stale after expiry, and <code>stale-while-revalidate</code> / <code>stale-if-error</code> deliberately allow it for a bounded time. <code>immutable</code> tells the browser not to revalidate even on reload, which is correct only for fingerprinted assets.</p>
+
+<h4>Validation: ETag and Last-Modified</h4>
+<p>When freshness expires, a conditional request with <code>If-None-Match</code> (ETag) or <code>If-Modified-Since</code> gets a 304 with no body. That saves bandwidth and origin serialization, not the round trip: the client still waits one RTT, which from another continent is the dominant cost. Strong ETags must change byte-for-byte with the representation; weak ones (<code>W/"..."</code>) promise semantic equivalence only and cannot be used for range requests. If you compute the ETag from the content hash, a CDN can serve a 304 for free after a purge.</p>
+
+<h4>What the CDN actually keys on</h4>
+<p>A CDN normally keys on method, URL, and every header named in <code>Vary</code>. Setting <code>Vary: User-Agent</code> shatters the cache into thousands of near-identical entries and can push the hit ratio to zero; vary on <code>Accept-Encoding</code> and, if you must, a normalized device class, never the raw UA. Cookies are another classic: strip them at the edge for public routes or the CDN stores one copy per visitor. The <code>Age</code> header tells you how long the object has already been cached, which is the fastest way to tell an edge hit from an origin hit. Purge by URL is the floor; purge by tag or surrogate key is what makes versioned invalidation possible. And do not let a CDN cache your 500s: <code>Cache-Control</code> on error responses should be short or <code>no-store</code>.</p>
+
+<h4>The costs that remain on a miss</h4>
+<p>Even a perfect edge cache pays DNS, TCP or QUIC, and TLS on a cold connection; that is tens to hundreds of milliseconds before the first origin byte. HTTP/3 with 0-RTT helps repeat visitors, <code>103 Early Hints</code> can start preloading assets before the origin finishes, and origin shielding collapses many edge misses into one origin fetch. Measure the miss path, not just the hit ratio: a 99% hit ratio on a page whose misses take two seconds is still a two-second p99 every hundred requests.</p>
+
+<div class="codeWrap"><pre><code>GET /api/products/42 HTTP/1.1
+Host: shop.example
+If-None-Match: "p-42-v7"
+
+HTTP/1.1 200 OK
+Cache-Control: public, max-age=60, s-maxage=600, stale-while-revalidate=30, stale-if-error=86400
+ETag: "p-42-v7"
+Vary: Accept-Encoding
+Age: 431
+Content-Type: application/json
+
+{"id":42,"name":"Desk lamp","price":3900}
+
+GET /api/products/42 HTTP/1.1
+Host: shop.example
+If-None-Match: "p-42-v7"
+
+HTTP/1.1 304 Not Modified
+Cache-Control: public, max-age=60, s-maxage=600
+ETag: "p-42-v7"</code></pre></div>
+
+<div class="codeWrap"><pre><code># nginx as a small shared edge cache in front of an origin
+proxy_cache_path /var/cache/nginx levels=1:2 keys_zone=edge:100m max_size=20g inactive=24h;
+
+server {
+  location /api/ {
+    proxy_cache edge;
+    proxy_cache_key "$scheme$host$uri";        # no cookies, no user agent
+    proxy_cache_valid 200 10m;
+    proxy_cache_use_stale error timeout updating http_500 http_502 http_503;
+    proxy_cache_lock on;                      # one origin fetch per key
+    proxy_cache_background_update on;
+    add_header X-Cache-Status $upstream_cache_status;
+    proxy_pass http://origin;
+  }
+}</code></pre></div>
+
+<h3 id="ch5-measuring-hit-rate" data-toc>5.7 Measuring Hit Rate and Value</h3>
+<p class="topic-desc">Hit ratio is the easiest number to report and the easiest to optimize into meaninglessness. What matters is the latency, origin load and money the cache actually removes.</p>
+
+<h4>The basic counters</h4>
+<p>Every cache reports hits, misses, evictions and expirations; Redis puts them in <code>INFO stats</code>, a CDN in its own analytics, an in-process cache via Micrometer or Prometheus. Request hit ratio is hits divided by hits plus misses. Byte hit ratio weights by response size and is the one that matters for bandwidth; a cache can have a 95% request hit ratio and a 40% byte hit ratio if the misses are videos. Track evictions and expirations separately: high evictions mean the cache is too small for the working set, high expirations mean TTLs are too short. Break all of it down by key class or route, because an aggregate hides the one endpoint that misses every time.</p>
+
+<h4>Latency and origin load, not just ratio</h4>
+<p>A hit that takes 0.3 ms and a miss that takes 200 ms are different products. Record the latency distribution for hits and misses separately (p50, p95, p99), the origin QPS attributable to misses, and the queue depth at the origin. The value of the cache is roughly <code>miss_rate * requests * (miss_cost - hit_cost)</code>; that formula makes it obvious why a cache for a 1 ms query is nearly worthless and a cache for a 500 ms aggregate is gold. It also exposes the case where the cache adds latency: if hit cost is not clearly below miss cost, the cache is in the wrong place.</p>
+
+<h4>Hit rate is not value</h4>
+<p>Hit ratio can be gamed by caching cheap keys, and it can be high while the expensive keys still miss. It is also non-monotonic: LRU can exhibit Bélády's anomaly, where a larger cache produces fewer hits on a particular access sequence. And the working set moves: a ratio measured last month says nothing about today. The useful experiment is a hit-ratio curve: replay a sample of real traffic against simulated cache sizes and policies, then pick the knee. If doubling memory moves the ratio from 91% to 92%, buy the smaller cache and spend the money on the origin.</p>
+
+<h4>Instrumenting for decisions</h4>
+<p>Emit a counter per lookup with the result and the tier, a histogram of latency per tier, and a gauge for memory and keys. Propagate <code>X-Cache</code> from the edge so a trace can show which layer answered. Alert on the derivative rather than the level: a hit ratio that drops five points in ten minutes is a deploy or a hot key, while 80% flat may be perfectly healthy for the workload. Finally, tie the cache dashboard to the SLO it protects; a cache metric that no incident ever references is decoration.</p>
+
+<div class="codeWrap"><pre><code>from prometheus_client import Counter, Histogram
+
+cache_lookups = Counter("cache_lookups_total", "Cache lookups", ["tier", "result"])
+cache_latency = Histogram("cache_lookup_seconds", "Lookup latency", ["tier"],
+                          buckets=(0.0005, 0.001, 0.002, 0.005, 0.01, 0.05, 0.1, 0.5))
+
+def lookup(key: str):
+    with cache_latency.labels("redis").time():
+        value = redis.get(key)
+    cache_lookups.labels("redis", "hit" if value else "miss").inc()
+    return value</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch6-messaging" data-toc>6 &middot; Day 6: Message Queues and Event-Driven Design</h2>
+<p class="topic-desc">Asynchrony is how a system absorbs load it did not plan for and survives a component that is down. It is also how a simple request becomes three hops, two duplicates and one event nobody can explain. This chapter covers the shapes, the semantics and the operational habits that make event-driven design pay off.</p>
+
+<h3 id="ch6-why-decouple" data-toc>6.1 Why Decouple</h3>
+<p class="topic-desc">A queue sits between a producer and a consumer for a reason. Naming that reason decides whether the queue is an asset or just a place where failures go to hide.</p>
+
+<h4>Temporal decoupling</h4>
+<p>A synchronous call requires both sides to be alive at the same instant. A queue removes that requirement: the producer writes and returns, the consumer drains when it can. That is what lets a checkout survive the email provider being slow, a video upload survive the encoder being redeployed, and a traffic spike be absorbed by a buffer instead of by a 503. The buffer is finite, though, and a queue that grows without bound has simply moved the outage to later, usually to a disk-full alert at 04:00.</p>
+
+<h4>Failure and dependency decoupling</h4>
+<p>In a synchronous chain, availability multiplies: five dependencies at 99.9% each give about 99.5% for the whole request, and p99 latencies add rather than average. A queue turns a hard dependency into a soft one for the producer, but it does not delete the failure; it converts "error returned to the user" into "consumer lag growing". That is often the better failure, because lag is recoverable and visible, but only if somebody is watching it. Fan-out is the other win: one event can feed billing, search indexing and analytics without the producer learning about any of them.</p>
+
+<h4>What asynchrony costs</h4>
+<p>The bill arrives in four currencies. Consistency: the read model is behind, and the UI has to say "processing" instead of lying. Duplicates: most brokers deliver at least once, so every consumer needs idempotency (6.3). Ordering: events can arrive out of order across partitions or retries (6.5). Operability: a broker, a schema contract, dead-letter queues, consumer lag dashboards and a replay runbook. Debugging also gets harder, because a request no longer has a single stack trace; it has a trace id that must be propagated through every hop. None of these is a reason to avoid queues, but each is a line item you must budget for.</p>
+
+<h4>When to decouple, and when not to</h4>
+<p>Decouple when the caller does not need the result to respond (sending a receipt, capturing a payment, transcoding a video), when load is spiky or work is long-running, when several consumers care about the same fact, or when two teams need to integrate without sharing a deployment. Do not decouple a read path that must answer the user, a workflow that needs strong consistency at every step, or a small system where one team owns both sides: the broker will cost more than the boundary is worth. A useful smell: if every producer immediately waits for the consumer's result, the queue is a synchronous call with extra steps.</p>
+
+<div class="codeWrap"><pre><code>POST /v1/orders HTTP/1.1
+Host: api.example
+Content-Type: application/json
+Idempotency-Key: 7b2c1f0e-8a4d-4c1e-9f2a-1d0b6e5c3a77
+
+{"sku":"LAMP-01","qty":2}
+
+HTTP/1.1 202 Accepted
+Location: /v1/orders/ord_123
+Retry-After: 1</code></pre></div>
+
+<div class="codeWrap"><pre><code>{
+  "id": "evt_01JD4Q8Z6K",
+  "type": "order.placed",
+  "version": 3,
+  "occurredAt": "2026-12-20T09:14:03Z",
+  "producer": "checkout",
+  "traceId": "4bf92f3577b34da6",
+  "payload": {
+    "orderId": "ord_123",
+    "total": { "amount": 4200, "currency": "USD" }
+  }
+}</code></pre></div>
+
+<h3 id="ch6-queue-vs-log" data-toc>6.2 Queue versus Log</h3>
+<p class="topic-desc">Both are durable buffers, but they answer different questions: a queue asks "who is going to do this work?", a log asks "what happened, in order?".</p>
+
+<h4>The queue model</h4>
+<p>In a queue (SQS, RabbitMQ classic queues), a message is a unit of work: one consumer receives it, processes it, and acknowledges it, after which the broker deletes it. Competing consumers share the backlog, a visibility timeout hides an in-flight message from others, and a failed message can be redelivered with a delay or moved to a dead-letter queue. Per-message control is the strength: retry this one, delay that one, park the poison pill. It is the natural shape for commands and jobs, and the natural place to apply per-message backoff.</p>
+
+<h4>The log model</h4>
+<p>In a log (Kafka, Kinesis, Pulsar, NATS JetStream, RabbitMQ streams), the broker appends records and keeps them for a retention window regardless of who has read them. Each consumer group tracks its own offset, so ten groups can read the same event independently, and any group can rewind to yesterday and replay. Ordering is guaranteed within a partition, not across the topic. Compaction keeps the latest record per key instead of expiring by time, which makes a log usable as a table of current state. A log is the better shape for events, change-data-capture, analytics feeds and anything a future consumer might need to re-read.</p>
+
+<h4>Operational differences that bite</h4>
+<p>The first is the metric: a queue has depth and in-flight counts, a log has consumer lag (log end offset minus committed offset). Lag can be negative-looking after a reset and is per partition, so an average hides a single stuck partition. The second is scaling: queue consumers scale freely, log consumers are capped by partition count unless you add partitions (which breaks key ordering). The third is poison messages: a queue has a DLQ after N receives; a log has no per-message ack, so a stuck consumer blocks its partition forever unless you skip, park to a retry topic, or commit past it. The fourth is replay: trivial in a log, essentially impossible in a queue once acked.</p>
+
+<h4>Choosing, and the hybrid</h4>
+<p>Use a queue for work distribution where each message is handled once by one worker, for per-message delays and retries, and for commands with a natural DLQ. Use a log for the event backbone: facts that multiple consumers will read, data worth replaying, CDC, and streams that feed derived stores. Most mature systems use both: a log carries events, each service's consumer projects them into its own database, and per-task work goes onto a queue. That hybrid keeps replay at the backbone and per-message control at the worker.</p>
+
+<div class="table-scroll"><table>
+<thead><tr><th>Property</th><th>Queue</th><th>Log</th></tr></thead>
+<tbody>
+<tr><td>Unit</td><td>A unit of work</td><td>An ordered record</td></tr>
+<tr><td>Ack</td><td>Per message, deletes it</td><td>Per partition offset</td></tr>
+<tr><td>Fan-out</td><td>Via topics or exchange bindings</td><td>Free: one offset per group</td></tr>
+<tr><td>Replay</td><td>No, once acked</td><td>Yes, rewind the offset</td></tr>
+<tr><td>Ordering</td><td>Queue order, broken by redelivery</td><td>Per partition</td></tr>
+<tr><td>Retention</td><td>Until acked</td><td>Time or size, or compaction</td></tr>
+<tr><td>Best at</td><td>Jobs, commands, per-message retry</td><td>Events, CDC, analytics, replay</td></tr>
+</tbody>
+</table></div>
+
+<div class="codeWrap"><pre><code># Kafka: a replayable event log with a one-week retention window
+kafka-topics.sh --bootstrap-server broker:9092 --create \
+  --topic orders.events --partitions 12 --replication-factor 3 \
+  --config cleanup.policy=delete \
+  --config retention.ms=604800000 \
+  --config min.insync.replicas=2
+
+# A compacted topic keeps the latest record per key: a log that is also a table
+kafka-topics.sh --bootstrap-server broker:9092 --create \
+  --topic customers.state --partitions 12 --replication-factor 3 \
+  --config cleanup.policy=compact \
+  --config min.cleanable.dirty.ratio=0.3</code></pre></div>
+
+<h3 id="ch6-delivery-semantics" data-toc>6.3 Delivery Semantics and Idempotency</h3>
+<p class="topic-desc">"Exactly once" is the most oversold phrase in messaging. What you can actually buy is at-least-once delivery plus an effect that is safe to repeat.</p>
+
+<h4>The three words and what they promise</h4>
+<p>At-most-once means the producer fires and forgets: a message may be lost, never duplicated. At-least-once means the consumer acks only after processing, so a crash between the effect and the ack causes redelivery: never lost, sometimes duplicated. Exactly-once, as usually stated, is impossible end to end over an unreliable network, because the ack itself can be lost and the consumer cannot tell "processed and ack lost" from "not processed". What brokers do offer is exactly-once processing inside a bounded scope, which is useful but narrower than the phrase suggests.</p>
+
+<h4>Where exactly-once is real</h4>
+<p>Kafka's idempotent producer deduplicates retries by producer id and sequence number, and transactions extend that to atomic writes across partitions plus consumer offsets (read-process-write). Flink gets the same effect with checkpointed state and two-phase commits to sinks that support them. These guarantees stop at the system boundary: if your consumer writes to PostgreSQL and sends an email, Kafka's transaction does not cover either. A database write can join the transaction only if it is coordinated (XA or a two-phase commit sink); an email cannot. That is why the practical goal is <em>effectively once</em>: at-least-once delivery plus an effect that is idempotent.</p>
+
+<h4>Idempotency in practice</h4>
+<p>Some operations are naturally idempotent: <code>UPDATE orders SET status = 'shipped' WHERE id = ...</code> is safe to repeat, while <code>UPDATE balance SET amount = amount + 10</code> is not. For the rest, record what you have processed: a table with a unique constraint on the message id, written in the same database transaction as the effect. If the insert conflicts, the effect already happened and the consumer can ack. Client-supplied idempotency keys do the same for HTTP: the key is stored with the response, and a retry replays the response instead of re-executing. Two cautions: the dedupe record must live as long as a redelivery can occur (a TTL shorter than the replay window re-opens the duplicate), and the dedupe insert and the effect must commit together or you get either a lost effect or a double one.</p>
+
+<h4>Effectively-once, and how to test it</h4>
+<p>Design the consumer so a duplicate is boring: same key, same transaction, same final state. Then prove it. Inject duplicates deliberately in integration tests (deliver every message twice), kill the consumer between the effect and the ack, and replay an hour of the log into a staging consumer. A consumer that has never been tested with duplicates is at-least-once in theory and at-most-once in practice, because nobody knows what the retry actually does.</p>
+
+<div class="codeWrap"><pre><code>def handle(conn, msg) -> None:
+    with conn.transaction():                       # one database transaction
+        cur = conn.execute(
+            "INSERT INTO processed (message_id) VALUES (%s) ON CONFLICT DO NOTHING",
+            (msg.id,),
+        )
+        if cur.rowcount == 0:
+            return                                 # duplicate: effect already applied
+        apply_effect(conn, msg.payload)            # same transaction as the dedupe row</code></pre></div>
+
+<div class="codeWrap"><pre><code># Kafka producer: idempotence plus acks=all is the safe default
+enable.idempotence=true
+acks=all
+max.in.flight.requests.per.connection=5   # ordering is preserved with idempotence</code></pre></div>
+
+<h3 id="ch6-consumer-groups" data-toc>6.4 Consumer Groups and Pub/Sub</h3>
+<p class="topic-desc">A group is a contract about who processes what. Getting it wrong shows up as idle consumers, rebalance storms or an event processed twice.</p>
+
+<h4>Competing consumers: one group</h4>
+<p>A consumer group splits the partitions of a topic among its members, with each partition assigned to exactly one consumer in the group. That gives you horizontal scaling of processing and a single shared offset, so the group as a whole sees every event once. The ceiling is the partition count: a 12-partition topic supports at most 12 active consumers, and the 13th sits idle. Size partitions for the peak consumer count you might need, not for today's, because increasing partitions later breaks key-to-partition ordering for existing keys.</p>
+
+<h4>Fan-out: many groups</h4>
+<p>Every group has its own offset and receives the full stream. That is how one <code>orders.events</code> topic feeds billing, fulfilment, search indexing and analytics independently: each team owns a group, scales it separately, and can replay without affecting the others. With SNS or a similar pub/sub layer, the pattern is one topic per fact and one subscription (often an SQS queue) per consumer, with filter policies so a consumer only receives what it needs. Filter policies are a contract too: a typo in the filter silently drops events, so test them like code.</p>
+
+<h4>Rebalancing and its cost</h4>
+<p>When a member joins, leaves, or is presumed dead, the group reassigns partitions. The eager protocol revokes everything, pauses consumption, and reassigns: fine for a small group, painful at scale. The cooperative-sticky protocol revokes only the partitions that actually move. Two timeouts dominate the tuning: <code>session.timeout.ms</code> (heartbeat liveness) and <code>max.poll.interval.ms</code> (how long the consumer may go without polling). If processing a batch takes longer than the poll interval, the consumer is kicked out mid-work, the batch is reprocessed by someone else, and you get duplicates. Either process quickly, raise the interval, or pause partitions and process off the poll loop with care.</p>
+
+<h4>Push versus pull</h4>
+<p>Kafka and SQS are pull-based: the consumer asks for work, which gives natural backpressure because it can simply poll slower. Push systems (Redis Pub/Sub, WebSockets, SNS to an HTTP endpoint) deliver as fast as the consumer can accept, so the broker must buffer or the consumer must signal capacity. Redis Pub/Sub is fire-and-forget with no persistence or ack: a message published while a subscriber is disconnected is gone. That is fine for cache-purge broadcasts and live UI updates, and wrong for anything that must be processed. Match the transport to the guarantee you need.</p>
+
+<div class="codeWrap"><pre><code>from confluent_kafka import Consumer
+
+c = Consumer({
+    "bootstrap.servers": "broker:9092",
+    "group.id": "billing",                        # one group per service, not per host
+    "auto.offset.reset": "earliest",
+    "enable.auto.commit": False,                  # commit after the side effect
+    "partition.assignment.strategy": "cooperative-sticky",
+})
+c.subscribe(["orders.events"])
+
+while True:
+    msg = c.poll(1.0)
+    if msg is None or msg.error():
+        continue
+    handle(msg.value())
+    c.commit(msg)                                # at-least-once, deliberately</code></pre></div>
+
+<div class="codeWrap"><pre><code>{
+  "eventType": ["order.placed", "order.refunded"],
+  "payload.total.amount": [{ "numeric": [">=", 10000] }]
+}</code></pre></div>
+
+<h3 id="ch6-ordering-partitions" data-toc>6.5 Ordering and Partitions</h3>
+<p class="topic-desc">Order is not a property of the topic; it is a property of the key and the partition. Most "events arrived out of order" bugs are really "two events had different keys".</p>
+
+<h4>What ordering you actually get</h4>
+<p>A log guarantees order within a partition and nothing across partitions. If every event for an entity uses the same partition key (order id, customer id, account id), that entity's events are ordered end to end. If the key is random, or the producer uses round-robin, ordering is gone. Global ordering means one partition, which means one consumer and no parallelism; almost nobody actually needs it. Decide per entity: the order that matters is the order of changes to one aggregate, not the order of unrelated events.</p>
+
+<h4>Partition keys and hot partitions</h4>
+<p>Key by the aggregate, then watch for skew. A celebrity account, a flash-sale SKU, or a tenant with half the traffic becomes a hot partition, and the whole topic's throughput is limited by its slowest partition. Salting the key spreads load and destroys ordering, so it is only acceptable when events for that entity commute. Better options: split the hot entity into sub-keys if the domain allows (per-region counters), isolate it on a dedicated topic, or make the consumer fast enough. Monitor per-partition lag and bytes, not the topic average.</p>
+
+<h4>Retries break order</h4>
+<p>If message 7 fails and the consumer retries it in place, messages 8 and 9 wait: order is preserved and the partition is blocked. If the consumer parks 7 to a retry topic and continues, 8 and 9 are processed before 7: throughput is preserved and order is broken. Neither is wrong; they are different contracts. For strict order, block and retry with backoff, or park the key and resume it later. For order-insensitive work, park freely. If the effect is a versioned upsert, out-of-order delivery becomes harmless, which is usually the cheapest fix.</p>
+
+<h4>Guards at the consumer</h4>
+<p>Even a well-ordered log can replay, and a retry topic can reorder. Make the consumer tolerant: carry a version or sequence number and apply only if it is newer (<code>WHERE version &lt; :incoming</code>), or store the last processed sequence per key. Last-write-wins by wall-clock timestamp is tempting and wrong across machines with skewed clocks; use the producer's sequence or a database-assigned version instead. The goal is that any permutation of the same events converges to the same state.</p>
+
+<div class="codeWrap"><pre><code># the key picks the partition; equal keys keep their order
+producer.produce(
+    "orders.events",
+    key=order.customer_id.encode(),
+    value=payload,
+)</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- guard the consumer against out-of-order or replayed events
+UPDATE orders
+   SET status = 'shipped', version = 12
+ WHERE id = 'ord_123' AND version &lt; 12;</code></pre></div>
+
+<h3 id="ch6-event-sourcing-cqrs-outbox" data-toc>6.6 Event Sourcing, CQRS and the Outbox</h3>
+<p class="topic-desc">Three patterns that are often named together and solve different problems: one is a storage model, one is a read/write split, and one is a reliability trick you should use even if you use neither of the others.</p>
+
+<h4>Event sourcing</h4>
+<p>Store the sequence of facts that changed an aggregate instead of its current row: <code>OrderPlaced</code>, <code>ItemAdded</code>, <code>OrderShipped</code>. State is a fold over the events, which gives a complete audit trail, free time travel and multiple projections from one source. It also gives you new problems: rebuilding a long-lived aggregate needs snapshots, event schemas are forever (upcasting old events is a permanent tax), and "delete my data" requires crypto-shredding because you cannot delete from an append-only truth without breaking the fold. Event sourcing is a heavy choice; use it where the history is the product (ledgers, workflows, compliance), not because it sounds modern.</p>
+
+<h4>CQRS</h4>
+<p>Command Query Responsibility Segregation separates the write model (validates and records changes) from one or more read models (shaped for queries). The write side stays small and transactional; the read side can be denormalized, search-indexed, or in a different store entirely, rebuilt from events at any time. The cost is eventual consistency: a user who just wrote may not see the result yet, so the UI needs read-your-writes handling (return the write's version, read from the write model for a moment, or show a pending state). A projection is a cache with a schema; treat it as disposable and version its rebuilds.</p>
+
+<h4>The dual-write problem and the outbox</h4>
+<p>A service that writes to its database and publishes to a broker has two systems that can fail independently. Publish first and the transaction may roll back: a phantom event. Commit first and the publish may fail: a lost event. There is no ordering that fixes it without a distributed transaction you do not want. The transactional outbox solves it by writing the event into a table in the same local transaction as the state change; a relay then publishes rows and marks them sent. The relay can poll with <code>SKIP LOCKED</code> or tail the log via CDC. Consumers must still dedupe, because a crash between publish and mark will republish. The outbox converts a distributed-consistency problem into a local one, which is the whole trick.</p>
+
+<h4>Operating it</h4>
+<p>Watch the age of the oldest unpublished row, not just the count: a stuck relay looks like a growing table but is really a growing delay. Partition the outbox by time and prune published rows, or it becomes the largest table in the database. Order by the outbox id so events for one aggregate stay ordered, and carry the aggregate id in the row. On the read side, expose projection lag and have a rebuild runbook: drop the projection, replay from the start or from a snapshot, verify counts. Replay is a production operation, not a script someone runs once.</p>
+
+<div class="codeWrap"><pre><code>-- one transaction: the state change and its event commit together
+BEGIN;
+
+WITH reserved AS (
+  UPDATE inventory
+     SET reserved = reserved + 2
+   WHERE sku = 'LAMP-01' AND available - reserved >= 2
+  RETURNING sku
+)
+INSERT INTO outbox (aggregate_id, event_type, payload)
+SELECT 'ord_123', 'OrderPlaced', jsonb_build_object('sku', sku, 'qty', 2)
+  FROM reserved;
+
+COMMIT;</code></pre></div>
+
+<div class="codeWrap"><pre><code>while running:
+    with db.transaction():
+        rows = db.execute("""
+            SELECT id, event_type, payload
+              FROM outbox
+             WHERE published_at IS NULL
+             ORDER BY id
+             LIMIT 100
+             FOR UPDATE SKIP LOCKED
+        """).fetchall()
+        for row in rows:
+            producer.produce("orders.events", key=str(row.id), value=row.payload)
+            db.execute("UPDATE outbox SET published_at = now() WHERE id = %s", (row.id,))
+        producer.flush()</code></pre></div>
+
+<h3 id="ch6-retries-dlq-backpressure" data-toc>6.7 Retries, Dead Letters and Backpressure</h3>
+<p class="topic-desc">The async path fails differently from the sync path: errors become lag, retries become load, and a queue with no bound becomes tomorrow's outage.</p>
+
+<h4>Retry policy</h4>
+<p>Retry only transient failures: timeouts, 429s, connection resets, 503s. A validation error or a 400 will fail identically forever, and retrying it is how a poison message consumes a partition for an hour. Use exponential backoff with full jitter (<code>sleep = random(0, min(cap, base * 2^attempt))</code>) so a thousand failed consumers do not retry in lockstep; honour <code>Retry-After</code> when the server sends one. Cap attempts, keep a retry budget, and make the operation idempotent before you retry it, because a timeout is an ambiguous outcome, not a failure. Retrying a non-idempotent charge after a timeout is how customers get charged twice.</p>
+
+<h4>Dead letters</h4>
+<p>After N attempts, move the message aside instead of dropping it or looping forever. A useful DLQ message carries the original payload, the original topic and key, the error and stack, and the receive count; without that metadata, a DLQ is a bag of bytes nobody can triage. The DLQ needs an owner, an alert on depth and age, and a replay tool that is idempotent, or it silently becomes a graveyard. Redrive policies make this automatic in SQS (and equivalent settings exist in RabbitMQ and Kafka via retry topics); decide <code>maxReceiveCount</code> from how many transient failures a healthy message might see, not from impatience.</p>
+
+<h4>Backpressure</h4>
+<p>A queue absorbs bursts until it does not. Bound every queue and every in-memory buffer, then decide what happens at the bound: block the producer, shed load, or slow the consumer. Pull-based consumers have natural backpressure (poll less, process less); tune <code>max.poll.records</code>, prefetch or <code>basic.qos</code> so the consumer does not hold more work than it can finish. When the downstream is saturated, pause partitions or return 429 with <code>Retry-After</code> instead of piling on. Scale consumers on lag, not CPU, because a consumer with spare CPU and a growing lag is stuck on something else (a downstream, a lock, a slow query). An unbounded queue does not eliminate overload; it stores it until the disk fills.</p>
+
+<h4>Failure modes to expect</h4>
+<p>A retry storm after a downstream blip, a poison message cycling through the group, a consumer that keeps getting rebalanced because processing exceeds <code>max.poll.interval.ms</code>, a DLQ replay that duplicates effects because the consumers were not idempotent, and a dead consumer whose queue looks healthy because nobody is producing. Each has a specific guard: jitter and budgets, attempt caps, shorter batches or longer poll intervals, idempotent consumers, and an alert on lag or age rather than depth alone.</p>
+
+<div class="codeWrap"><pre><code>import random, time
+
+def call_with_retry(fn, attempts: int = 5, base: float = 0.2, cap: float = 10.0):
+    for i in range(attempts):
+        try:
+            return fn()
+        except TransientError:
+            if i == attempts - 1:
+                raise
+            ceiling = min(cap, base * 2 ** i)
+            time.sleep(random.uniform(0, ceiling))   # full jitter</code></pre></div>
+
+<div class="codeWrap"><pre><code>aws sqs set-queue-attributes \
+  --queue-url "$ORDERS_Q" \
+  --attributes '{
+    "VisibilityTimeout": "60",
+    "RedrivePolicy": "{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:123456789012:orders-dlq\",\"maxReceiveCount\":\"5\"}"
+  }'</code></pre></div>
+</section>

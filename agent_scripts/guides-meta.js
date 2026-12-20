@@ -114,4 +114,12 @@ module.exports = {
     description:
       'Use modern AI models in practice: language, image, audio and embedding models, prompting, the APIs, RAG, fine-tuning, evaluation, cost and privacy concerns.',
   },
-  };
+    'system-design-mastery.html': {
+    browserTitle: 'System Design Mastery - 21-Day Expert Architecture Guide',
+    subject: 'System Design Mastery',
+    catId: 'architecture',
+    catName: 'Architecture & Design',
+    description:
+      'Expert system design in 21 days: requirements, estimation, storage, caching, queues, consensus, observability, resilience and an e-commerce capstone.',
+  },
+};

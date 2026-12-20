@@ -129,6 +129,7 @@
 | `svelte.html` | Svelte | 12 | 65 | 47 | 91 KB |
 | `sveltekit.html` | SvelteKit | 12 | 64 | 52 | 86 KB |
 | `system-design.html` | System Design | 14 | 98 | 181 | 656 KB |
+| `system-design-mastery.html` | System Design Mastery | 25 | 202 | 266 | 719 KB |
 | `system-design-scale.html` | System Design Scale | 28 | 168 | 280 | 589 KB |
 | `tap-mcash.html` | Tap and mCash | 14 | 84 | 140 | 264 KB |
 | `tech-networking.html` | Tech Networking | 21 | 102 | 48 | 177 KB |

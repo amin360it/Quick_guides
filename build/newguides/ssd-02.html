@@ -1,0 +1,478 @@
+<section class="chapter">
+<h2 id="ch3-databases" data-toc>3 &middot; Day 3: Databases and Storage</h2>
+
+<h3 id="ch3-relational" data-toc>3.1 Relational Databases</h3>
+
+<h4>The engine behind the SQL</h4>
+<p>A relational database is not one program but four systems stacked on top of each other: a storage engine that manages fixed-size pages and a buffer pool, a transaction manager that hands out snapshots and holds locks, a query optimizer that turns declarative SQL into a physical plan, and a write-ahead log that feeds both crash recovery and replication. Keeping all four in one process is why the relational database remains the default choice in 2026. Constraints, joins, secondary indexes and multi-row transactions compose without any application code, and the optimizer can rewrite a query you did not anticipate. The trade-off is that a single primary is bounded by one machine's WAL and fsync path; you buy that correctness with a vertical ceiling until you shard.</p>
+
+<h4>MVCC: readers do not block writers</h4>
+<p>Most production engines use multi-version concurrency control. In PostgreSQL every row version carries <code>xmin</code> (the transaction that created it) and <code>xmax</code> (the transaction that deleted or superseded it). A reader gets a snapshot and sees the version that was visible at that instant, so a long <code>SELECT</code> never blocks an <code>UPDATE</code>, and an <code>UPDATE</code> never blocks a reader. The bill arrives later: superseded versions are dead tuples that <code>VACUUM</code> must reclaim, and a table can double in size while its live row count stays flat. A single session sitting <code>idle in transaction</code> pins the oldest snapshot and prevents cleanup of everything written since, which is how a forgotten connection turns into disk exhaustion. MySQL and Oracle implement the same idea with undo logs and a purge process, but the operational lesson is identical: monitor transaction age, not just query time.</p>
+<div class="codeWrap"><pre><code>-- PostgreSQL: what is holding a snapshot open?
+SELECT pid, now() - xact_start AS xact_age, state, left(query, 60) AS query
+FROM pg_stat_activity
+WHERE xact_start IS NOT NULL
+ORDER BY xact_age DESC
+LIMIT 5;</code></pre></div>
+
+<h4>The write path is the durability path</h4>
+<p>A committed write is appended to the write-ahead log, flushed to disk, and only later checkpointed into the heap files. With the default <code>synchronous_commit = on</code>, the client's <code>COMMIT</code> returns after that local flush, so a crash cannot lose it. Group commit amortises one fsync across many concurrent transactions, which is why throughput scales better than a naive "one fsync per request" model suggests. Turn <code>synchronous_commit</code> off and you trade a window (roughly the WAL writer delay, 200 ms by default) of acknowledged-but-lost commits for latency; wait for a replica acknowledgement and you add a network round trip to every commit. On NVMe an fsync costs fractions of a millisecond, on network-attached cloud storage several milliseconds, and that number is the floor on your write latency. Batch writes, avoid one-row-per-HTTP-request commits, and keep analytical scans off the primary.</p>
+
+<h4>Connections are a scarce resource</h4>
+<p>PostgreSQL forks a process per connection, each with its own memory and scheduler slot. Five hundred application instances opening twenty connections each means ten thousand processes competing for CPU, and <code>work_mem</code> is multiplied by the number of concurrent sorts. A pooler in transaction mode (PgBouncer, or a driver-level pool) collapses that to a few hundred server connections, at the cost of session state: advisory locks, <code>SET</code> variables and named prepared statements do not survive between transactions unless the pooler supports them. Model the pool as a queue: as utilisation approaches one, wait time grows non-linearly, so a pool sized for average load collapses at peak. Alert on waiting clients and long transactions rather than on connection count alone.</p>
+<div class="codeWrap"><pre><code>SELECT usename, state, count(*)
+FROM pg_stat_activity
+GROUP BY usename, state
+ORDER BY count(*) DESC;
+
+SELECT count(*) AS total, max(now() - xact_start) AS oldest_tx
+FROM pg_stat_activity;</code></pre></div>
+
+<h3 id="ch3-nosql-families" data-toc>3.2 NoSQL Families and Their Shapes</h3>
+
+<h4>Key-value: the smallest contract</h4>
+<p>A key-value store is a dictionary with network access. It offers <code>get</code>, <code>put</code>, <code>delete</code>, often a TTL and atomic counters, and nothing else: no query by value, no secondary index, no join. That minimal contract is exactly why it scales and why it is easy to operate. Redis keeps data in memory and is the default for sessions, rate-limit counters, idempotency keys and feature flags; DynamoDB, etcd and Cassandra's simplest tables provide the durable version. The design cost is paid up front: you must know every access pattern, because adding a new query later means writing a new index yourself. Durability also has dials: Redis with AOF <code>everysec</code> can lose about a second of writes, and an RDB snapshot much more.</p>
+<div class="codeWrap"><pre><code># Redis 8: a session with a sliding window of 30 minutes
+SET session:9f2c '{"uid":42,"role":"admin"}' EX 1800
+HGETALL rate:login:42
+INCRBY counters:page:home 1</code></pre></div>
+
+<h4>Document: aggregates that are read as a unit</h4>
+<p>Document stores (MongoDB, Couchbase, Firestore, and JSONB columns in PostgreSQL) keep a tree of fields under one id. The right mental model is an aggregate: you load it, mutate it, and save it whole. Embed what is read together and bounded; reference what is shared, mutable or unbounded. The classic failure is an unbounded embedded array (every order line inside the customer document) that eventually hits the 16 MB document limit or turns every update into a rewrite of the whole aggregate. Schema-on-read moves validation into the application or a JSON Schema, which is a real cost, not a slogan. Documents shine for content, catalogs with variable attributes and per-entity settings; they are poor for many-to-many relationships, cross-entity reporting and anything needing multi-document transactions as a habit.</p>
+<div class="codeWrap"><pre><code>// MongoDB 8: aggregate plus indexes on the fields you query
+db.orders.insertOne({
+  _id: "ord_1042", customerId: 42, status: "paid",
+  lines: [{ sku: "KB-01", qty: 1, price: 8900 }],
+  total: 8900, createdAt: new Date()
+});
+db.orders.createIndex({ customerId: 1, createdAt: -1 });</code></pre></div>
+
+<h4>Wide-column and time-series: query-first schemas</h4>
+<p>Cassandra, ScyllaDB, HBase and Bigtable arrange rows by a partition key that selects the node and a clustering key that sorts rows inside the partition. There are no joins and no ad hoc indexes worth relying on, so you model one table per query and duplicate data freely. The partitioning rule decides everything: a low-cardinality key puts all writes on a few nodes, and a celebrity key creates a hot partition no amount of cluster capacity fixes. Deletes leave tombstones that slow reads until compaction, which is why "delete the old rows" is often better expressed as a TTL. Time-series workloads are the natural fit: append-only writes, time-bucketed partitions, and rollups for reads. Keep a partition under a few hundred thousand rows or a hundred megabytes as a working rule of thumb, and bucket by day or hour.</p>
+<div class="codeWrap"><pre><code>-- Cassandra 5 (CQL): partition by user and month, sort newest first
+CREATE TABLE events_by_user (
+  user_id  uuid,
+  bucket   date,
+  event_id timeuuid,
+  kind     text,
+  payload  text,
+  PRIMARY KEY ((user_id, bucket), event_id)
+) WITH CLUSTERING ORDER BY (event_id DESC)
+  AND default_time_to_live = 7776000;</code></pre></div>
+
+<h4>Graph, search and vector: the index is the product</h4>
+<p>Some workloads are defined by a traversal or a ranking rather than a record. Graph databases keep adjacency as a first-class structure so a multi-hop query is pointer chasing instead of a chain of self-joins. Search engines maintain an inverted index, tokenisation, BM25 scoring and facets, which a relational <code>LIKE '%term%'</code> can never match. Vector stores add approximate nearest-neighbour indexes (HNSW or IVF) for embedding retrieval, and in 2026 <code>pgvector</code> means the semantic index often lives beside the relational data. The common trap is treating these as systems of record: they are derived indexes, updated asynchronously, and they drift. Write the source of truth once, publish a change event in the same transaction (an outbox), and let the index catch up with a replayable consumer.</p>
+
+<h3 id="ch3-acid-base" data-toc>3.3 ACID, BASE and Isolation Levels</h3>
+
+<h4>ACID is four different promises</h4>
+<p>Atomicity says a transaction's writes all happen or none do. Consistency, in the original sense, says the database moves between valid states, but most of that is your application's invariants plus whatever <code>CHECK</code>, <code>UNIQUE</code> and foreign-key constraints you actually declared. Isolation says concurrent transactions behave as if serial, at some chosen strength. Durability says an acknowledged commit survives a crash, which is only true if <code>fsync</code> is on, the commit is flushed, and the replica acknowledgement policy matches your claim. Engines can be atomic and durable while barely isolated, or highly isolated while losing the last two hundred milliseconds on a crash. When someone says "the database is ACID", the useful reply is: at which isolation level, and with which durability settings?</p>
+
+<h4>Isolation levels and the anomalies they permit</h4>
+<p>The SQL standard names four levels, but the anomalies are the real specification: dirty read, non-repeatable read, phantom read, lost update and write skew. PostgreSQL's default is Read Committed; its Repeatable Read is snapshot isolation, which prevents non-repeatable reads and phantoms but still allows write skew; Serializable adds serializable snapshot isolation, which detects dangerous structures and aborts one transaction with SQLSTATE 40001. MySQL defaults to Repeatable Read with next-key locks, Oracle defaults to Read Committed. Write skew is the anomaly people miss: two transactions each read a set, each writes a disjoint row, and the invariant across the set is violated even though no row was double-written. Only serializable isolation, or explicit locking, stops it.</p>
+<table>
+<tr><th>Level</th><th>Dirty read</th><th>Non-repeatable</th><th>Phantom</th><th>Write skew</th></tr>
+<tr><td>Read Committed</td><td>no</td><td>yes</td><td>yes</td><td>yes</td></tr>
+<tr><td>Repeatable Read / SI</td><td>no</td><td>no</td><td>no*</td><td>yes</td></tr>
+<tr><td>Serializable</td><td>no</td><td>no</td><td>no</td><td>no</td></tr>
+</table>
+<p>*PostgreSQL's snapshot isolation prevents phantoms for reads; locking-based Repeatable Read behaves differently in other engines.</p>
+<div class="codeWrap"><pre><code>-- invariant: at least one doctor stays on call
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+SELECT count(*) FROM on_call WHERE shift = 'night' AND on_call;
+UPDATE on_call SET on_call = false WHERE doctor_id = 1 AND shift = 'night';
+COMMIT; -- if a concurrent transaction violated the invariant, one gets 40001</code></pre></div>
+<div class="codeWrap"><pre><code>import random, time
+import psycopg
+
+def with_retry(conn, fn, attempts=6):
+    for attempt in range(attempts):
+        try:
+            with conn.transaction():
+                return fn(conn)
+        except psycopg.errors.SerializationFailure:
+            # SQLSTATE 40001: the database aborted one of the two transactions
+            time.sleep(0.05 * 2 ** attempt * random.uniform(0.5, 1.0))
+    raise RuntimeError("serializable transaction kept failing")</code></pre></div>
+
+<h4>Locks, deadlocks and queue tables</h4>
+<p>Row locks are held until commit, so a transaction that updates rows in an inconsistent order across two code paths will deadlock under load. Engines detect the cycle and kill one victim, so the application must retry; a deadlock is a normal event, not a bug report. Keep transactions short, lock in a deterministic order, and never wait on user input inside a transaction. For work queues, the <code>FOR UPDATE SKIP LOCKED</code> pattern lets many workers claim disjoint batches without blocking each other, which is far better than a status flag and a polling loop that collides.</p>
+<div class="codeWrap"><pre><code>WITH claimed AS (
+  SELECT id FROM jobs
+  WHERE status = 'queued'
+  ORDER BY id
+  FOR UPDATE SKIP LOCKED
+  LIMIT 10
+)
+UPDATE jobs SET status = 'running', started_at = now()
+FROM claimed
+WHERE jobs.id = claimed.id
+RETURNING jobs.id;</code></pre></div>
+
+<h4>BASE is a trade-off, not an excuse</h4>
+<p>Basically Available, Soft state, Eventually consistent describes systems that answer even during a partition and reconcile afterwards. The word that needs engineering is "eventually": a bound (seconds, minutes, or after the next repair run), a conflict policy, and a user-visible behaviour while stale. Last-write-wins is cheap and silently discards the loser under clock skew; counters need atomic operations; sets and carts often need CRDTs or merge functions. Decide per field rather than per database: a like count converging late is fine, a wallet balance is not. And remember read-your-writes: a user who just saved a profile and sees the old one concludes the product is broken, whatever the replica lag was.</p>
+
+<h3 id="ch3-cap-pacelc" data-toc>3.4 CAP and PACELC</h3>
+
+<h4>What CAP actually says</h4>
+<p>Brewer's conjecture, proved by Gilbert and Lynch, uses precise definitions: Consistency means linearizability for a single object (every read returns the latest acknowledged write, in real time), Availability means every request to a non-failing node returns a non-error response, and Partition tolerance means the network can drop messages. Since partitions happen whether you "choose" P or not, the theorem is really about a moment: during a partition a system can stay consistent by refusing some requests, or stay available by serving possibly stale data. Two nuances matter in a design review. First, a timeout is ambiguous: the write may have committed while the client saw an error, so retries need idempotency. Second, many systems labelled AP are not linearizable even without a partition, and many labelled CP are perfectly available on a typical day. CAP is a lens for one moment, not a product category.</p>
+
+<h4>PACELC: the other ninety-nine percent</h4>
+<p>Abadi's PACELC extends the question: if there is a Partition, choose Availability or Consistency; Else, choose Latency or Consistency. That "else" is where most systems actually live. Spanner is PC/EC: it keeps consistency both during partitions and normally, paying with cross-region quorums and TrueTime waits. DynamoDB is PA/EL by default, with strongly consistent reads and transactions available as opt-ins. Cassandra is PA/EL and tunable per query. A single-leader PostgreSQL is PC/EC while writing synchronously, but reading from an asynchronous replica is EL. The latency bill for consistency is physics: a quorum spanning two continents pays a round trip, and a synchronous replica pays the network RTT on every commit. Matching the SLO to the consistency required per operation is the actual design work.</p>
+
+<h4>Tunable consistency: R + W &gt; N and its limits</h4>
+<p>With N replicas, writing to W and reading from R, the condition R + W &gt; N guarantees the read set intersects the write set, so at least one contacted node has the latest value. It does not by itself guarantee linearizability: without ordering or read repair you can still read an older value from a straggler, and concurrent writes need last-writer resolution. Cassandra exposes ONE, QUORUM, LOCAL_QUORUM and ALL per statement; DynamoDB exposes <code>ConsistentRead</code>; MongoDB exposes write and read concerns. Quorum latency is the slowest of the nodes contacted, so a cross-region quorum is a tail-latency decision, not just a correctness one. Hinted handoff and anti-entropy repair mean "eventually" can be hours after a node returns, which is why repair schedules and read repair matter.</p>
+<div class="codeWrap"><pre><code>-- Cassandra 5: replication is a keyspace property, consistency per query
+CREATE KEYSPACE shop WITH replication = {
+  'class': 'NetworkTopologyStrategy', 'us-east': 3, 'eu-west': 3
+};
+CONSISTENCY LOCAL_QUORUM;
+SELECT * FROM shop.orders_by_customer WHERE customer_id = 42;</code></pre></div>
+<div class="codeWrap"><pre><code>import boto3
+ddb = boto3.client("dynamodb")
+ddb.put_item(TableName="orders", Item={
+    "pk": {"S": "customer#42"}, "sk": {"S": "order#1042"},
+    "total": {"N": "8900"}})
+item = ddb.get_item(TableName="orders",
+    Key={"pk": {"S": "customer#42"}, "sk": {"S": "order#1042"}},
+    ConsistentRead=True)  # default is eventually consistent</code></pre></div>
+
+<h4>Designing for the partition</h4>
+<p>Assume partitions are normal and write down what happens during a five-minute one. The dangerous case is split brain: two nodes believe they are primary and both accept writes, producing divergent histories that no retry fixes. Prevention is leases plus fencing tokens (a write must carry a monotonically increasing token so the storage rejects the stale primary), quorum-based election, or STONITH-style isolation. Then classify operations: presence, likes, carts and view counts can be AP; payments, inventory reservations, unique email claims and ledger entries should be CP or single-writer. Multi-region strategies follow from that classification: active-passive with an RPO target, per-region shard ownership (home region per key), or active-active with explicit conflict resolution. The worst outcome is not choosing, and discovering the behaviour during an incident.</p>
+
+<h3 id="ch3-indexing" data-toc>3.5 Indexing and Query Plans</h3>
+
+<h4>What a B-tree index actually is</h4>
+<p>A B-tree index is a sorted, page-based structure of keys with pointers to row locations. With a fanout of hundreds per page, a billion rows still fit in three or four levels, and the upper levels stay in memory, so a lookup is a handful of page reads. A range scan seeks to the first key and walks leaves in order; a heap fetch then retrieves each row, which is random I/O. Covering indexes (PostgreSQL's <code>INCLUDE</code>) put the needed columns in the index itself, and index-only scans become possible when the visibility map says the heap pages are all-visible. The structure explains both strengths: equality and range predicates, and pre-sorted output that can satisfy <code>ORDER BY</code> without a sort.</p>
+
+<h4>Selectivity, correlation and the planner's math</h4>
+<p>The planner chooses between a sequential scan and an index scan with a cost model, not by ideology. It estimates the fraction of rows matching, then charges random page cost (default 4 in PostgreSQL) for heap fetches versus sequential page cost (1) for a scan. If a predicate matches twenty or thirty percent of a large table, the sequential scan usually wins, and it is right: reading everything in order beats millions of random reads. Physical correlation matters too: an index on <code>created_at</code> in an append-only table points at adjacent heap pages, while an index on a random UUID scatters them. Stale statistics produce bad estimates, and skewed columns need the most-common-value list to be accurate. When a function wraps a column, the planner cannot use a plain index at all.</p>
+
+<h4>Reading EXPLAIN like an engineer</h4>
+<p>Read the plan tree from the inside out and compare estimated rows with actual rows, node by node, remembering that actual rows are per loop. A tenfold misestimate is the usual root cause of a bad join order or a hash spill; find the first node where the estimate diverges, not just the node with the biggest cost. <code>BUFFERS</code> tells you how much was served from cache versus read from disk, and a sort showing <code>Disk: ... kB</code> means <code>work_mem</code> was exceeded. The classic fixes are accurate statistics, an index matching the predicate and sort, a rewritten predicate, or a covering index.</p>
+<div class="codeWrap"><pre><code>EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, total_cents FROM orders
+WHERE customer_id = 42
+  AND created_at >= now() - interval '30 days'
+ORDER BY created_at DESC
+LIMIT 20;
+
+Limit  (cost=0.43..8.19 rows=20 width=16) (actual time=0.041..0.093 rows=20 loops=1)
+  Buffers: shared hit=27
+  -&gt;  Index Scan using orders_customer_created_idx on orders
+        (cost=0.43..1624.10 rows=4800 width=16) (actual time=0.039..0.086 rows=20 loops=1)
+        Index Cond: ((customer_id = 42) AND (created_at >= (now() - '30 days'::interval)))</code></pre></div>
+
+<h4>Every index is a write tax</h4>
+<p>Each insert must update every index on the table: more WAL, more page splits, more cache pressure, and slower vacuum. An index that no query uses is pure cost, so audit <code>pg_stat_user_indexes</code> for <code>idx_scan = 0</code> before adding another one, and drop with <code>CONCURRENTLY</code>. Prefer one well-ordered composite index over several single-column ones, because the leftmost prefix serves the first column alone. Partial indexes are excellent for hot subsets (<code>WHERE status = 'queued'</code>) and expression indexes rescue case-insensitive lookups. Remember that HOT updates only work when no indexed column changes, so over-indexing a frequently updated table multiplies bloat as well.</p>
+<div class="codeWrap"><pre><code>-- BAD: a function on the column makes the index unusable
+SELECT * FROM orders WHERE date_trunc('day', created_at) = '2026-12-01';
+
+-- GOOD: an equivalent range can use the index
+SELECT * FROM orders
+WHERE created_at >= '2026-12-01' AND created_at &lt; '2026-12-02';
+
+-- one index serves equality + range + sort, and covers the SELECT list
+CREATE INDEX CONCURRENTLY orders_customer_created_idx
+  ON orders (customer_id, created_at DESC) INCLUDE (total_cents);</code></pre></div>
+
+<h3 id="ch3-replication" data-toc>3.6 Replication</h3>
+
+<h4>Single-leader replication is the default</h4>
+<p>One node accepts writes and streams its log to followers, which replay it. Physical replication ships the write-ahead log byte for byte (PostgreSQL streaming, MySQL binlog in row mode, a standby in most managed services); logical replication decodes changes into row events and allows selective tables and cross-version upgrades. Asynchronous replicas acknowledge nothing, so a primary crash can lose the last few milliseconds to seconds of commits: your RPO is non-zero. Synchronous replication waits for at least one standby before acknowledging, giving RPO zero for acknowledged writes at the price of a network round trip on every commit. Quorum commit (<code>ANY 1 (a, b, c)</code>) avoids a single slow standby stalling everything. Watch both byte lag and time lag, and beware replication slots: a dead replica with a slot retains WAL until the primary fills its disk.</p>
+<div class="codeWrap"><pre><code>SELECT client_addr, state, sent_lsn, replay_lsn,
+       pg_wal_lsn_diff(sent_lsn, replay_lsn) AS replay_lag_bytes,
+       replay_lag
+FROM pg_stat_replication;</code></pre></div>
+
+<h4>Read-your-writes on replicas</h4>
+<p>Replica lag is invisible until a user writes a profile, immediately reloads, hits a replica and sees the old value. The fix is a consistency guarantee for that session: route the user to the primary for a short window after a write, carry a session token that records the last write LSN and have the replica wait until it has replayed it, or simply read-from-primary for operations that follow their own writes. Causal consistency across a session is usually enough and far cheaper than global strong reads. Hiding replicas behind an ORM makes this bug easy to ship, so make routing explicit and test it with an artificially lagged replica.</p>
+<div class="codeWrap"><pre><code>-- after COMMIT on the primary, remember the position:
+SELECT pg_current_wal_lsn();
+
+-- on the replica, before serving the read (e.g. '0/1A2B3C4'):
+SELECT pg_last_wal_replay_lsn() >= '0/1A2B3C4'::pg_lsn;</code></pre></div>
+
+<h4>Failover is where replication gets hard</h4>
+<p>Automatic failover needs three things: reliable detection, agreement on who is primary, and fencing of the old one. Detection is a heartbeat with false positives during GC pauses or network blips; agreement usually comes from a consensus store (Patroni on etcd, Consul or ZooKeeper); fencing is what stops the old primary from accepting writes after promotion (STONITH, quorum loss, or a token checked by the storage). Promoting the most caught-up replica minimises loss but may still be behind, and promoting a lagging one silently discards acknowledged commits. Clients must also be redirected: a virtual IP, a proxy, or DNS with a TTL that resolvers may ignore. Rehearse failover on a schedule; an untested runbook is a hypothesis.</p>
+<div class="codeWrap"><pre><code># patroni.yml (excerpt): synchronous commit with any one standby
+postgresql:
+  parameters:
+    synchronous_commit: "on"
+    synchronous_standby_names: "ANY 1 (node2, node3)"</code></pre></div>
+
+<h4>Multi-leader and leaderless replication</h4>
+<p>When writes must happen in more than one place (offline clients, active-active regions, collaborative editing), conflicts become normal. Last-write-wins is the default in many systems and quietly loses updates under clock skew; vector clocks detect concurrency, and CRDTs or application merge functions resolve it. Leaderless designs (Dynamo-style) let any replica accept a write and reconcile via read repair, hinted handoff and Merkle-tree anti-entropy. They buy availability and write locality, but they push the hard part into your data model: every field needs a merge rule. Use them when the requirement is real, and never as a way to avoid designing the conflict policy.</p>
+
+<h3 id="ch3-partitioning" data-toc>3.7 Partitioning and Sharding</h3>
+
+<h4>Partitioning is not sharding</h4>
+<p>Declarative partitioning splits one table into many inside one database: queries prune to the relevant partitions, a bulk delete becomes a partition drop, vacuum and indexes work per partition. It does not add CPU, memory or IO; the same server still serves everything. Sharding spreads data across independent nodes, which adds capacity and failure isolation but also cross-shard queries, distributed transactions and a new class of operational problems. Confusing the two in a design review leads to "we'll just partition it" as an answer to a write-throughput problem it cannot solve.</p>
+<div class="codeWrap"><pre><code>-- PostgreSQL 18: range partitioning by time
+CREATE TABLE events (
+  id         bigint GENERATED ALWAYS AS IDENTITY,
+  created_at timestamptz NOT NULL,
+  kind       text NOT NULL,
+  payload    jsonb NOT NULL,
+  PRIMARY KEY (id, created_at)   -- partition key must be part of the PK
+) PARTITION BY RANGE (created_at);
+
+CREATE TABLE events_2026_12 PARTITION OF events
+  FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');</code></pre></div>
+
+<h4>Choosing the shard key</h4>
+<p>A shard key needs high cardinality, even access, query affinity and stability. User id is the usual default because most requests are scoped to a user; tenant id gives multi-tenant locality but lets one huge tenant dominate a shard; order id spreads writes but makes "list my orders" a scatter-gather. Time-based keys concentrate all current writes on the newest shard, a hot-spot that range partitioning invites. Hashing spreads uniformly but destroys range scans; directory-based mapping keeps flexibility at the cost of a lookup service. Compound keys (<code>tenant_id, user_id</code>) often balance locality and spread. Write down the top five queries before you pick, because the shard key is nearly impossible to change later.</p>
+<div class="codeWrap"><pre><code>func shardFor(key string, shards uint32) uint32 {
+    h := fnv.New32a()
+    h.Write([]byte(key))
+    return h.Sum32() % shards
+}</code></pre></div>
+
+<h4>Rebalancing without an outage</h4>
+<p>Modulo N is the trap: changing from 8 to 9 shards remaps almost every key and forces a full migration. Consistent hashing with virtual nodes moves roughly 1/N of the keys when one node joins, and directory-based routing lets you move a single shard deliberately. The migration itself is the risky part: dual-write to old and new locations, backfill with idempotent upserts, verify with row counts and checksums, shadow-read and compare, then cut over and clean up. Order the steps so that a crash at any point is recoverable, and keep the old path until the new one has served production traffic. The failure modes are writes lost at cutover, a backfill that never catches up with live growth, and deletes resurrected by a late replay.</p>
+<div class="codeWrap"><pre><code>-- hash partitioning keeps rows evenly spread across partitions
+CREATE TABLE users (id bigint NOT NULL, email text NOT NULL)
+  PARTITION BY HASH (id);
+CREATE TABLE users_p0 PARTITION OF users
+  FOR VALUES WITH (MODULUS 4, REMAINDER 0);</code></pre></div>
+
+<h4>Cross-shard queries and transactions</h4>
+<p>Once data is split, any query without the shard key becomes a fan-out: send to every shard, merge, sort, paginate. Latency becomes the maximum over shards, so the tail multiplies: if one shard is slow one percent of the time, a twenty-shard query is slow roughly eighteen percent of the time. Distributed transactions are possible but expensive: two-phase commit blocks participants while the coordinator is uncertain, and coordinator failure can hold locks for minutes; consensus-based systems (Spanner, CockroachDB) avoid that with replicated coordinators at the cost of cross-region round trips. The cheapest design is co-location: choose the shard key so the transaction's rows live together. Secondary indexes are the other bill: global indexes need their own distributed writes, local indexes make every query fan out.</p>
+
+<h3 id="ch3-choosing-datastore" data-toc>3.8 Choosing a Datastore</h3>
+
+<h4>Start from the workload, not the logo</h4>
+<p>Before naming a product, write down the entities and the five access patterns that matter, the read/write ratio, the consistency required per operation, the data size now and in three years, the p99 target, how flexible queries must be, the retention policy, and the team that will operate it. Then default to a relational database, because it handles the widest range of patterns with the strongest correctness guarantees, and only move away when a specific pressure is proven: write throughput beyond one primary, an aggregate-shaped access pattern with huge volume, a search or vector ranking requirement, or analytical scans that would crush the OLTP path. Polyglot persistence is a real cost: each store adds backups, upgrades, monitoring, on-call and a consistency problem between them.</p>
+
+<h4>The honest decision matrix</h4>
+<table>
+<tr><th>Store</th><th>Reach for it when</th><th>Not for</th></tr>
+<tr><td>Relational (PostgreSQL, MySQL)</td><td>transactions, joins, ad hoc queries, constraints, default choice</td><td>write throughput beyond one primary without sharding</td></tr>
+<tr><td>Document (MongoDB, JSONB)</td><td>aggregate reads, variable attributes, per-entity content</td><td>many-to-many, cross-aggregate reporting</td></tr>
+<tr><td>Key-value (Redis, DynamoDB)</td><td>sessions, counters, rate limits, idempotency, cache</td><td>queries you have not anticipated</td></tr>
+<tr><td>Wide-column (Cassandra, Scylla)</td><td>huge write volume, time-series, multi-region writes</td><td>joins, ad hoc queries, small scale</td></tr>
+<tr><td>Search (OpenSearch, Elasticsearch)</td><td>full-text, facets, ranking</td><td>system of record</td></tr>
+<tr><td>Columnar OLAP (ClickHouse, BigQuery, DuckDB)</td><td>analytics over large scans, aggregations</td><td>point updates, transactions</td></tr>
+<tr><td>Vector (pgvector, Qdrant, Milvus)</td><td>semantic retrieval over embeddings</td><td>exact match or transactional data</td></tr>
+<tr><td>Object storage (S3, GCS)</td><td>blobs, backups, data lake, static assets</td><td>low-latency random updates</td></tr>
+</table>
+
+<h4>Operational cost is part of the design</h4>
+<p>A datastore is a commitment to a backup strategy, a restore drill, an upgrade cadence, a replication topology, a monitoring story and a failure mode you will meet at 3 a.m. Ask how long a restore takes, not how fast a backup runs; ask who upgrades the major version; ask what happens when the managed service has a regional outage. Managed offerings remove some toil but add cost at scale, quota limits and lock-in; self-hosted ones give control and demand a team. A boring database you operate well beats a sophisticated one you cannot restore. Define RPO and RTO per dataset, and test them.</p>
+
+<h4>A worked example and what would change it</h4>
+<p>For an e-commerce platform, PostgreSQL holds orders, inventory reservations and the payment ledger, because those need transactions and constraints. Redis handles sessions, rate limits and idempotency keys. A search engine indexes the catalog for full-text and facets, fed by an outbox rather than dual writes. Object storage holds product images, and a columnar store holds clickstream analytics. What would change the answer: fifty thousand order writes per second force sharding by customer (and probably a separate ledger); a ten-terabyte catalog with complex facets pushes search to the front; petabytes of events move analytics to a lakehouse; a requirement for active-active global writes pushes toward per-region ownership or a consensus-based database. Notice that each change comes from a measured pressure, not from fashion.</p>
+<div class="codeWrap"><pre><code>-- flexible attributes without a second database
+CREATE TABLE products (
+  id bigint PRIMARY KEY,
+  name text NOT NULL,
+  attrs jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX products_attrs_gin ON products USING gin (attrs);
+
+SELECT id, name FROM products
+WHERE attrs @> '{"color":"black","size":"L"}';</code></pre></div>
+<div class="codeWrap"><pre><code># cache-aside read path
+GET product:1042          # nil on a miss
+SET product:1042 "$JSON" EX 300 NX
+INCR stats:product:1042:views</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch4-networking" data-toc>4 &middot; Day 4: Networking Essentials</h2>
+
+<h3 id="ch4-request-anatomy" data-toc>4.1 The Anatomy of a Request</h3>
+
+<h4>The path from click to response</h4>
+<p>A single page load crosses a dozen systems. The browser resolves the hostname through DNS, opens a TCP connection or a QUIC connection, negotiates TLS, sends an HTTP request, and the request lands at a CDN edge or an origin load balancer. From there it passes a gateway, perhaps a service-mesh sidecar, the application, a cache, and one or more databases before the response retraces the path. Each hop is both a latency budget line and a failure domain. On a fresh mobile connection the setup alone can cost two or three round trips before the first byte of request is sent: TCP one RTT, TLS 1.3 another, HTTP/3 one in total. On a warm connection it is zero. That difference, more than any server optimisation, explains why connection reuse and keep-alive dominate real-world performance.</p>
+
+<h4>Where the time actually goes</h4>
+<p>Client-side time splits into DNS, connect, TLS, time to first byte, download and parse/render. Server-side time splits into queueing at the proxy, application CPU, serial downstream calls and database time. Two effects distort intuition. First, averages lie: a 50 ms average with a 2 s p99 is a bad experience for one in a hundred users, and those users retry. Second, fan-out compounds tails: if each of ten serial dependencies is slow one percent of the time, the chance that at least one is slow is about ten percent, not one. Amdahl's law applies at the request level: making a 10 ms component twice as fast cannot rescue a request dominated by a 300 ms query. The correct order is always to measure the breakdown before optimising any piece of it.</p>
+
+<h4>Instrument before optimising</h4>
+<p>Start with <code>curl -w</code> to separate DNS, connect, TLS, TTFB and total, then add <code>Server-Timing</code> headers so the server can report its internal spans to the browser, and read them from the Resource Timing API. In production, an OpenTelemetry trace with spans at every boundary (gateway, service, cache, database) is what lets you attribute a regression to a hop instead of guessing. Measure from the client, not only from the load balancer: the network between them is often the problem. Use percentiles from real traffic, and compare a slow cohort against a fast one rather than staring at a single flame graph.</p>
+<div class="codeWrap"><pre><code>curl -sS -o /dev/null \
+  -w 'dns %{time_namelookup} connect %{time_connect} tls %{time_appconnect} ttfb %{time_starttransfer} total %{time_total}\n' \
+  https://api.example.com/health</code></pre></div>
+<div class="codeWrap"><pre><code>HTTP/2 200
+content-type: application/json
+server-timing: db;dur=31.2, cache;desc="hit";dur=1.4, app;dur=44.0</code></pre></div>
+
+<h4>The request is also a trust boundary</h4>
+<p>Every header is attacker-controlled until an edge you own normalises it. <code>X-Forwarded-For</code> is only meaningful if the outermost proxy strips client-supplied values and appends the real address; otherwise rate limiting and audit logs are trivially spoofed. Request bodies need size limits, headers need count and size limits, and every hop either authenticates the caller or sits inside an explicit trust boundary. Conflicting <code>Content-Length</code> and <code>Transfer-Encoding</code> is the classic request-smuggling primitive, so front and back proxies must agree on parsing. Performance work that ignores this layer tends to add caching in front of data that should never have been cacheable.</p>
+
+<h3 id="ch4-dns" data-toc>4.2 DNS and Routing</h3>
+
+<h4>The resolution walk</h4>
+<p>A stub resolver in the OS asks a recursive resolver, which walks from the root, to the TLD, to the authoritative nameserver for the zone, and returns the answer with a TTL. Every layer caches: the browser, the OS, the stub, the recursive resolver, and sometimes a forwarder. The authoritative server is only consulted on a cache miss. Negative answers are cached too, using the zone's SOA minimum, which is why a typo can keep failing after you fix it. DNSSEC validation failures surface as SERVFAIL rather than NXDOMAIN, so "the domain does not resolve" may mean "the signature is broken". Resolver timeouts and retries (the <code>timeout</code> and <code>attempts</code> in <code>resolv.conf</code>) can add seconds before a connection is even attempted.</p>
+
+<h4>Records that matter in 2026</h4>
+<p><code>A</code> and <code>AAAA</code> map names to addresses; <code>CNAME</code> aliases one name to another and is illegal at a zone apex; <code>TXT</code> carries SPF, DKIM and domain verification; <code>MX</code> routes mail; <code>CAA</code> restricts which CAs may issue certificates; <code>SRV</code> advertises service location. The <code>HTTPS</code> (SVCB) record is increasingly important: it can advertise HTTP/3 support through ALPN, a non-default port, address hints and Encrypted Client Hello configuration, which removes a round trip from connection setup. TTL is a trade-off, not a knob to minimise: a 60-second TTL speeds failover but multiplies query volume, and many resolvers clamp or ignore very low values anyway.</p>
+<div class="codeWrap"><pre><code>; example.com zone (excerpt)
+$TTL 300
+api.example.com.    300 IN A     203.0.113.10
+api.example.com.    300 IN AAAA  2001:db8::10
+www.example.com.    300 IN CNAME shop.example.net.
+_https.example.com. 300 IN HTTPS 1 . alpn="h2,h3"</code></pre></div>
+
+<h4>Routing traffic with DNS</h4>
+<p>DNS-based traffic management offers round robin, weighted records, geolocation and latency-based answers, and health-checked failover. It is coarse but universal: every client speaks it and no client configuration is needed. The catch is that failover is only as fast as the slowest cache and the longest-lived connection. Browsers and mobile apps reuse TCP/TLS connections for minutes, JVM caches can pin a resolved address for the process lifetime, and some resolvers serve stale entries. Anycast routing is different: the same IP is announced from many locations via BGP, so users reach the nearest one and withdrawing an announcement reroutes traffic in seconds. That speed is why large providers run anycast for their authoritative servers and edges, and why pure DNS failover is a blunt instrument for a hard outage.</p>
+
+<h4>Failure modes and hygiene</h4>
+<p>The domain itself is a dependency: enable registry lock, monitor expiry, and keep registrar credentials out of application systems. Dangling <code>CNAME</code> records pointing at deprovisioned cloud resources are a standard subdomain-takeover path. CNAME loops, missing glue, and DNSSEC misconfiguration during key rollover all produce outages that look like application failures. Resolver concentration is another risk: if most users rely on one public resolver, its outage is your outage. Test resolution from multiple resolvers and regions, monitor the authoritative servers directly, and remember that shortening a TTL the day before a migration is too late, because the old TTL must expire first.</p>
+<div class="codeWrap"><pre><code>dig +trace api.example.com A
+dig @1.1.1.1 api.example.com AAAA +noall +answer
+dig api.example.com HTTPS +short</code></pre></div>
+
+<h3 id="ch4-tcp-udp-quic" data-toc>4.3 TCP, UDP and QUIC</h3>
+
+<h4>TCP: the reliable stream and its bill</h4>
+<p>TCP turns an unreliable packet network into an ordered byte stream with a three-way handshake (one RTT), sequence numbers, acknowledgements and retransmission. Flow control protects the receiver's buffer; congestion control protects the network, ramping a congestion window through slow start and then CUBIC (the Linux default) or BBR (widely deployed by large content providers). Reliability has a price: a lost segment blocks delivery of everything after it on that connection, the classic head-of-line problem, and all multiplexed requests share the same window. Retransmission timeouts start at a floor around 200 ms on Linux and back off exponentially, so a blackholed path can hang for many seconds. Nagle's algorithm interacting with delayed ACKs adds up to 40 ms to small writes if you are careless.</p>
+
+<h4>UDP: the thin contract</h4>
+<p>UDP is datagrams and nothing else: no ordering, no duplicate protection, no congestion control, no delivery signal. It is perfect for DNS (one question, one answer), real-time media and games (a late packet is worse than a lost one), and it is the substrate for QUIC. The missing congestion control is not a feature: an application that blasts UDP without its own pacing can cause congestion collapse for everyone on the path. Modern UDP applications implement loss recovery, pacing and congestion control themselves, usually by adopting QUIC instead of reinventing it. Firewalls and NATs also treat UDP differently, with shorter timeouts and more blocking than TCP.</p>
+
+<h4>QUIC: reliable streams over unreliable datagrams</h4>
+<p>QUIC (RFC 9000) rebuilds the useful parts of TCP in user space on top of UDP: per-stream ordered delivery, loss recovery, congestion control, and TLS 1.3 integrated into the handshake. Because streams are independent, a lost packet blocks only the streams whose data it carried, not every request on the connection. Connection IDs decouple the connection from the IP/port pair, so a phone moving from Wi-Fi to cellular can migrate without a new handshake. The costs are real: every packet is encrypted and processed in user space (higher CPU per byte), some corporate and hotel networks block UDP, and 0-RTT early data is replayable, so it must only carry idempotent requests. HTTP/3 is its main consumer, discovered through <code>Alt-Svc</code> or an HTTPS record.</p>
+
+<h4>Choosing a transport</h4>
+<p>For HTTP APIs, HTTP/2 over TCP is the reliable internal default; HTTP/3 at the edge pays off most for mobile users on lossy links. gRPC is built on HTTP/2 and inherits its behaviour. Games and live media choose UDP and implement exactly the reliability they need (sequence numbers, local interpolation, FEC). Databases speak TCP, and their drivers add pooling on top. When something is slow, inspect the kernel's view: <code>ss -ti</code> exposes RTT, congestion window, retransmits and the congestion-control algorithm, which distinguishes a network problem from an application one.</p>
+<div class="codeWrap"><pre><code>ss -tin state established '( dport = :443 )'
+# ESTAB 0 0 192.0.2.10:51234 203.0.113.10:443
+#   cubic wscale:7,7 rto:204 rtt:24.3/7.1 mss:1448 pmtu:1500
+#   cwnd:10 bytes_sent:1832 bytes_retrans:448 retrans:0/3</code></pre></div>
+<div class="codeWrap"><pre><code>import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(0.5)
+s.sendto(b"ping", ("192.0.2.10", 9000))
+try:
+    data, addr = s.recvfrom(1024)
+except TimeoutError:
+    data = None  # UDP has no delivery signal: the timeout is all you learn</code></pre></div>
+
+<h3 id="ch4-tls" data-toc>4.4 TLS and Certificates</h3>
+
+<h4>The TLS 1.3 handshake</h4>
+<p>TLS 1.3 completes in one round trip: the client sends a key share, supported versions, ALPN protocols and SNI in its ClientHello; the server replies with its key share, certificate, signature and Finished, and both sides derive the same traffic keys. Ephemeral Diffie-Hellman gives forward secrecy, and AEAD ciphers (AES-GCM or ChaCha20-Poly1305) provide confidentiality and integrity. Session resumption and 0-RTT early data cut the handshake to zero round trips, but early data can be replayed by an attacker, so it must only carry idempotent requests. TLS 1.2 still exists for old clients and middleboxes, but there is rarely a reason to enable it for new systems. SNI is visible on the wire unless Encrypted Client Hello is negotiated.</p>
+
+<h4>Certificate validation is chain, name and time</h4>
+<p>The client builds a chain from the leaf to a trusted root through intermediates, checks the signature at each step, verifies that the requested name appears in the Subject Alternative Names (the legacy CN is ignored), checks validity dates and key usage, and consults revocation information. Every one of those steps is a common outage: an expired certificate, a server that forgot to send the intermediate, a wildcard that does not cover the host, a clock skewed by minutes on a container, or a self-signed certificate in an internal service. Automate issuance and renewal with ACME, serve the full chain including intermediates, and alert thirty days before expiry. Revocation is best-effort: OCSP soft-fails, so stapling and short-lived certificates matter more than CRLs in practice.</p>
+<div class="codeWrap"><pre><code>echo | openssl s_client -connect example.com:443 -servername example.com -tls1_3 2>/dev/null \
+  | openssl x509 -noout -subject -issuer -dates -ext subjectAltName</code></pre></div>
+
+<h4>mTLS and service identity</h4>
+<p>Mutual TLS makes both ends present certificates. Inside a service mesh or a zero-trust network, short-lived certificates issued by a local CA (SPIFFE/SPIRE identities, or the mesh's own CA) replace long-lived PEM files, and authorization checks the identity in the certificate rather than an IP address or a header. Rotation must happen without restarting processes, and private keys should live in memory or a hardware-backed store. The trust bundle is the blast radius: a compromised CA key can impersonate any service in the mesh, so keep the bundle small and the CA offline or well protected.</p>
+
+<h4>Where to terminate and what that implies</h4>
+<p>Terminating TLS at the CDN or load balancer is the performance default, but it creates a plaintext hop unless you re-encrypt to the origin or tunnel through. Regulated workloads often require end-to-end encryption, which moves termination into the mesh and makes certificate operations a platform responsibility. At the edge, enable HSTS, redirect HTTP to HTTPS, mark cookies <code>Secure</code>, and eliminate mixed content. When debugging, <code>openssl s_client</code> and <code>curl -v</code> show the negotiated version, the chain and the alert, which is usually enough to tell a TLS problem from an HTTP one.</p>
+<div class="codeWrap"><pre><code>cfg := &amp;tls.Config{
+    MinVersion: tls.VersionTLS13,
+    ClientCAs:  clientCA,
+    ClientAuth: tls.RequireAndVerifyClientCert,
+    NextProtos: []string{"h2", "http/1.1"},
+}</code></pre></div>
+
+<h3 id="ch4-http-versions" data-toc>4.5 HTTP/1.1, HTTP/2 and HTTP/3</h3>
+
+<h4>HTTP/1.1: simple, but slow under concurrency</h4>
+<p>HTTP/1.1 is text framing over a persistent connection: a request line, headers, a blank line and a body, with keep-alive reusing the socket. Pipelining, the original answer to latency, failed in practice because intermediaries reordered or buffered responses, so browsers opened up to six connections per origin instead, and sites sharded across domains to get more. Each request still waits for the previous response on its connection, so a slow endpoint blocks the ones behind it. Chunked transfer encoding lets responses stream, and conditional requests with <code>ETag</code> save bandwidth. For webhooks, internal tools and low-concurrency APIs it remains perfectly adequate.</p>
+
+<h4>HTTP/2: multiplexing and its TCP trap</h4>
+<p>HTTP/2 moved to binary framing with numbered streams, header compression (HPACK), and a single connection per origin carrying many concurrent requests. That removes application-level head-of-line blocking and makes connection reuse the default. But HTTP/2 runs on TCP, so a single lost packet stalls every stream until the retransmission arrives, and the shared congestion window shrinks for all of them. Server push was removed from browsers after proving harder to use well than it looked, and prioritization was reworked repeatedly. gRPC depends on HTTP/2, which is why its framing and flow-control behaviour show up in microservice incident reports.</p>
+
+<h4>HTTP/3: QUIC streams</h4>
+<p>HTTP/3 maps request/response semantics onto QUIC streams: each request gets its own stream, header compression becomes QPACK, and a lost packet only blocks the streams whose bytes it carried. Connection migration helps mobile users, 0-RTT helps repeat visitors, and encryption is mandatory. The costs are CPU for user-space packet processing, UDP being blocked on some networks, and a discovery step through <code>Alt-Svc</code> or an HTTPS record. In 2026 browsers use it where they can and fall back to HTTP/2 silently; servers should support both rather than betting on one. Measure rather than assume: on good networks the difference is small, and on lossy mobile networks it is often dramatic.</p>
+
+<h4>Semantics are version-independent</h4>
+<p>Methods, status codes, conditional requests, caching and content negotiation are defined by the HTTP semantics specification, not by the version. <code>GET</code> and <code>HEAD</code> are safe, <code>PUT</code> and <code>DELETE</code> are idempotent, and <code>POST</code> is neither, which is exactly why retries of <code>POST</code> need an idempotency key. <code>ETag</code> with <code>If-None-Match</code> turns a 200 into a cheap 304, and <code>Cache-Control</code> plus <code>Vary</code> determine what every proxy in the path may store. The transport version is an implementation detail: do not fork an API into <code>/v2</code> because the connection changed from TCP to QUIC.</p>
+<div class="codeWrap"><pre><code>GET /v1/orders/1042 HTTP/1.1
+Host: api.example.com
+Accept: application/json
+Authorization: Bearer eyJhbGciOi...
+Connection: keep-alive</code></pre></div>
+<div class="codeWrap"><pre><code>curl -sI --http2 https://example.com | head -1
+curl -sI --http3 https://example.com | head -1</code></pre></div>
+
+<h3 id="ch4-cdn" data-toc>4.6 Content Delivery Networks</h3>
+
+<h4>What a CDN actually does</h4>
+<p>A CDN is a geographically distributed cache and TLS terminator. Anycast routes users to a nearby point of presence, which terminates the connection, serves cached content, and only on a miss goes to the origin, often through a second-tier shield cache that collapses many PoP misses into one origin request. Along the way it provides compression, protocol conversion (HTTP/3 at the edge, HTTP/1.1 to a legacy origin), WAF filtering and DDoS absorption. The two numbers that matter are hit ratio by bytes and origin offload: a 95 percent hit ratio on requests can still be a 50 percent hit ratio on bytes if the big objects are the misses. The uncacheable long tail still reaches your origin, so the origin's capacity must be planned for misses and purges, not for average traffic.</p>
+
+<h4>Cache keys and headers</h4>
+<p>The default key is host plus path plus query string, with <code>Vary</code> adding request headers such as <code>Accept-Encoding</code>. Cookies usually bypass cache unless the edge strips them, which is why an accidentally cached personalised page is such a common incident. <code>s-maxage</code> overrides <code>max-age</code> for shared caches, <code>stale-while-revalidate</code> serves stale content while refreshing in the background, and <code>stale-if-error</code> keeps serving through an origin outage. <code>Age</code> tells you how long the object has been cached. Normalise what is in the key: random query parameters and unkeyed headers are how cache poisoning happens. Private content needs signed URLs or tokens, and <code>private, no-store</code> for anything user-specific.</p>
+<div class="codeWrap"><pre><code>HTTP/2 200
+cache-control: public, max-age=60, s-maxage=600, stale-while-revalidate=30
+cdn-cache-control: max-age=600
+age: 421
+x-cache: HIT
+vary: Accept-Encoding</code></pre></div>
+
+<h4>Invalidation</h4>
+<p>Purges are asynchronous: the API returns before every PoP has dropped the object, so a deploy followed immediately by a user request can still serve the old file. Prefer immutable, content-hashed asset URLs, which need no purge at all, and reserve purging for HTML and API responses where the URL must stay stable. Tag-based purge (surrogate keys) is more precise than a zone-wide wipe. Purging everything creates a cold cache and a thundering herd against the origin, so pair it with request collapsing or stale-while-revalidate. Measure purge propagation instead of assuming it is instant.</p>
+
+<h4>What to measure and what to avoid</h4>
+<p>Track hit ratio by bytes and by requests, origin time to first byte, 5xx rate at both edge and origin, bandwidth and purge latency. Avoid caching personalised HTML, emitting <code>Set-Cookie</code> on cached responses, caching errors for long TTLs, and trusting a CDN to fix an origin that cannot handle the miss rate. Edge configuration is code: keep it in version control, test it in staging, and review changes that touch cache keys with the same rigour as application code.</p>
+<div class="codeWrap"><pre><code># edge configuration (conceptual)
+routes:
+  - match: /assets/*
+    cache: { ttl: 31536000, immutable: true }
+  - match: /api/*
+    cache: false
+    origin_timeout: 5s</code></pre></div>
+
+<h3 id="ch4-reverse-proxies" data-toc>4.7 Reverse Proxies and API Gateways</h3>
+
+<h4>The proxy's jobs</h4>
+<p>A reverse proxy sits in front of servers and speaks on their behalf: it terminates TLS, routes by host or path, balances across upstreams, buffers slow clients, reuses upstream connections, compresses, enforces limits, and emits access logs. An API gateway is the same data plane plus policy: authentication, rate limiting, quotas, request transformation, API keys and observability. A service mesh moves a smaller proxy beside every workload, adding mTLS, retries and traffic splitting without changing application code. These are different placements of the same idea, and the design question is always which one owns a behaviour, because behaviour split across layers is where retries multiply and headers get lost.</p>
+
+<h4>Timeouts and the 502/504 taxonomy</h4>
+<p>Distinguish connect timeout (can I reach the upstream?), read timeout (is it responding?), and idle keepalive timeout (may I reuse this connection?). A 502 means the proxy could not get a valid response: connection refused, reset, malformed response, or an upstream that died mid-request. A 504 means it waited too long. Nginx's 499 is the client hanging up first. 413 and 431 are body and header size limits. Buffering changes both memory and behaviour: it protects the upstream from slow clients, but it breaks streaming and server-sent events unless disabled. Keep the proxy's idle timeout longer than the upstream's so the proxy does not reuse a connection the server is about to close.</p>
+<div class="codeWrap"><pre><code>server {
+  listen 443 ssl;
+  http2 on;
+  server_name api.example.com;
+
+  location /api/ {
+    proxy_pass http://api_pool;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_connect_timeout 1s;
+    proxy_send_timeout 10s;
+    proxy_read_timeout 10s;
+  }
+}</code></pre></div>
+
+<h4>Retries at the proxy are dangerous by default</h4>
+<p>A proxy that retries a <code>POST</code> after a timeout can create two orders, two charges, or two emails. Retry only connect failures (the request never reached the upstream) or requests that are idempotent or carry an idempotency key. Cap retries with a budget (for example ten percent of traffic), add jitter, and avoid retrying when the upstream is failing broadly: that is what circuit breakers and outlier ejection are for. The bigger problem is multiplication: client SDK retries, gateway retries, mesh retries and application retries compose into eight attempts for one user action, which keeps a struggling service down. Decide on exactly one retry layer and make it the one that knows about idempotency.</p>
+<div class="codeWrap"><pre><code># envoy.yaml (excerpt)
+route_config:
+  virtual_hosts:
+    - name: api
+      domains: ["api.example.com"]
+      routes:
+        - match: { prefix: "/v1" }
+          route:
+            cluster: api
+            timeout: 2s
+            retry_policy: { retry_on: "5xx,reset", num_retries: 1 }</code></pre></div>
+
+<h4>Placement and trust</h4>
+<p>Headers are only trustworthy at the boundary that sets them. If the edge does not strip a client's <code>X-Forwarded-For</code>, every downstream service that reads it is reading attacker input. Normalise headers at the edge, forward a single trusted client-IP header, and document which hop owns authentication. mTLS inside the mesh gives service identity, but authorization still needs to be checked per request. Request smuggling lives in this layer too: ensure every proxy in the chain parses <code>Content-Length</code> and <code>Transfer-Encoding</code> the same way. Finally, keep the data plane boring and its config in version control; an untested gateway change can take down every API at once.</p>
+
+<h3 id="ch4-network-failures" data-toc>4.8 Network Failure Modes</h3>
+
+<h4>A taxonomy worth memorising</h4>
+<p>Networks fail in a small number of shapes. A hard failure returns an error quickly (connection refused, RST, ICMP unreachable) and is easy. A blackhole drops packets silently, so the client waits out its timeout, possibly several times with backoff. Partial or asymmetric loss degrades throughput without ever failing cleanly. DNS failures, expired or incomplete TLS chains, and MTU black holes (large packets dropped because ICMP is filtered) all present as "it works for me but not for some users". Saturation and bufferbloat add latency before loss. Routing loops and BGP leaks can take a whole region off the internet. Classifying an incident into one of these shapes tells you which tool to reach for, and fast failures and slow failures need different timeout and retry policies.</p>
+
+<h4>Diagnosing from the client</h4>
+<p><code>mtr</code> combines traceroute and ping across hops, but interpret it carefully: ICMP may be rate-limited at a router while forwarded traffic is fine, so loss that does not continue to the destination is usually not the problem. <code>tcpdump</code> answers the precise question: is the SYN leaving, is a SYN-ACK returning, is there a RST? <code>ss</code> shows local socket state and retransmits. <code>curl -w</code> separates DNS, connect, TLS and first byte. Test IPv4 and IPv6 separately, and test path MTU with a do-not-fragment ping of decreasing size if large requests hang while small ones work. Check DNS from more than one resolver before blaming the network.</p>
+
+<h4>Timeouts, retries and metastable failure</h4>
+<p>Set timeouts from measured p99.9 plus slack, not from round numbers, and propagate a deadline so downstream calls cannot outlive the request that needs them. Retry only idempotent operations or ones protected by an idempotency key, add full jitter, and keep a retry budget. Without those, a brief outage becomes a retry storm that keeps the service down after the original cause is gone; that persistent bad state is a metastable failure, and the cure is load shedding and admission control, not more capacity. Circuit breakers, bounded queues and bulkheads per dependency limit the blast radius. Brownouts (degraded but not down) are harder to notice than outages and often need explicit degraded modes.</p>
+<div class="codeWrap"><pre><code>mtr -rwzbc 100 api.example.com
+tcpdump -ni any 'tcp port 443 and (tcp[tcpflags] &amp; (tcp-syn) != 0)'</code></pre></div>
+
+<h4>Designing for a broken network</h4>
+<p>Assume partitions and loss are normal. Make writes idempotent so retries are safe, cache aggressively with explicit staleness bounds, queue and forward when a dependency is unavailable, and define what the product does in degraded mode (read-only, last-known data, a banner). Bulkhead each dependency so one slow service cannot exhaust the shared thread or connection pool. Bound every queue and shed load when it fills; an unbounded queue converts an outage into a memory exhaustion and a very long recovery. The network will fail; the design decision is whether it fails one feature or the whole system.</p>
+</section>

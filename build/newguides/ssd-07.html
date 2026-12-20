@@ -1,0 +1,661 @@
+<section class="chapter">
+<h2 id="ch15-data-intensive" data-toc>15 &middot; Day 15: Data-Intensive Systems</h2>
+<p class="topic-desc">Transactional systems keep the business running; data-intensive systems explain what happened, predict what will happen, and feed the models that decide. This chapter covers the architectures that sit beside the OLTP core: batch and streaming pipelines, lakehouse storage, and the semantics that determine whether a number is merely plausible or actually correct.</p>
+
+<h3 id="ch15-oltp-olap" data-toc>15.1 OLTP and OLAP</h3>
+<p class="topic-desc">OLTP and OLAP are not two products but two access patterns. The moment you mix them on one engine, one of them pays.</p>
+
+<h4>Two workloads with opposite shapes</h4>
+<p>OLTP is dominated by short, concurrent, point operations: fetch an order, reserve inventory, append a payment. The working set is a small fraction of the database, each query touches a few rows by key, and the dominant cost is latency under contention: lock waits, WAL fsync, connection overhead. Row storage is right because a row is the unit of update, and an update has to rewrite the whole row anyway.</p>
+<p>OLAP is the opposite: relatively few queries, each scanning millions of rows, projecting a handful of columns, grouping and joining. The working set is the whole dataset, and the dominant cost is I/O bandwidth and CPU for decompression and aggregation. Columnar storage is right because a scan of one column reads only that column, and values of the same type compress far better than mixed row data.</p>
+
+<h4>Why one engine rarely serves both</h4>
+<p>Running a month-end report on the OLTP primary is not a performance annoyance; it is an availability risk. A long analytic query holds an MVCC snapshot open, which can delay vacuum and bloat the table, evicts hot buffer pages, and consumes I/O that the write path needs for WAL. Even on a read replica it competes with replication apply and can push lag past the point where a failover loses data the application already acknowledged.</p>
+<p>Isolation helps but does not remove the conflict: a warehouse query wants large parallel scans, while the transactional path wants many small, low-latency operations. Resource governors, statement timeouts and separate replicas are containment, not a cure. HTAP engines such as TiDB, SingleStore, and columnar extensions to Postgres narrow the gap by keeping a row store for writes and a columnar structure for reads, but they add operational complexity and a consistency boundary you must understand.</p>
+
+<h4>Separating the paths without losing freshness</h4>
+<p>The default architecture keeps OLTP on a normalized relational database and streams changes into a warehouse or lakehouse. CDC reads the WAL, publishes row-level changes to Kafka, and a loader merges them into analytical tables. Freshness becomes a tunable: seconds for operational dashboards, hours for finance. The important discipline is that the analytical model is rebuilt from immutable events or change logs, so a bad transformation can be replayed rather than patched by hand.</p>
+
+<h4>Choosing an engine on evidence</h4>
+<p>Start with the simplest split: Postgres or MySQL for transactions, a warehouse for analytics, and DuckDB or ClickHouse when you need fast local or embedded analytics. Reach for HTAP only when the same rows must be read and written with low latency by the same application, and when you have measured that the extract-load delay is the actual business constraint. “We want real time” is not sufficient; ask which decision changes if the number is five minutes old.</p>
+
+<div class="codeWrap"><pre><code>-- OLTP: point read and small write, row store, milliseconds
+SELECT id, status, total_cents FROM orders WHERE id = $1;
+UPDATE orders SET status = 'paid' WHERE id = $1 AND status = 'pending';
+
+-- OLAP: scan and aggregate, column store, seconds
+SELECT date_trunc('day', created_at) AS day,
+       count(*) AS orders,
+       sum(total_cents) / 100.0 AS revenue
+FROM orders
+WHERE created_at >= now() - interval '30 days'
+GROUP BY 1
+ORDER BY 1;</code></pre></div>
+
+<h3 id="ch15-batch-streaming" data-toc>15.2 Batch and Streaming</h3>
+<p class="topic-desc">Batch and streaming are two answers to the same question: how much latency can the consumer of the result tolerate, and what is the cost of being wrong?</p>
+
+<h4>Bounded and unbounded inputs</h4>
+<p>A batch job has a finite input: a day of files, a closed partition, a snapshot. That finiteness is a superpower. The job can sort, join against the full history, retry the whole partition, and reason about completeness before it emits. A streaming job has an unbounded input, so it can never know it has seen everything; it has to emit early, update results, and carry state forward. The distinction is not the tool, since Spark can stream and Flink can batch, but whether the input has an end.</p>
+
+<h4>The latency-cost curve</h4>
+<p>Lower latency is not free. A streaming pipeline keeps state in memory or RocksDB, checkpoints it, and pays for replication and storage; a batch pipeline can shut down between runs and use cheap, interruptible compute. Streaming also raises the correctness bar: late events, duplicates, and out-of-order delivery become normal rather than exceptional. As a rule, each order of magnitude of latency reduction costs more engineering and more runtime, so choose the coarsest latency that satisfies the decision.</p>
+
+<h4>Choosing the mode</h4>
+<p>Batch is the right default for historical transformation, model training, finance close, and any report where completeness matters more than freshness. Streaming is right for fraud checks, operational alerts, personalization, and materialized views that other services read. Many systems need both: stream the operational signal, batch the authoritative record, and reconcile the two. A hybrid design is honest about which number is allowed to be provisional.</p>
+
+<h4>Failure and reprocessing</h4>
+<p>A batch job fails by failing a partition; rerun it. A streaming job fails in subtler ways: a checkpoint may be stale, a sink may have committed twice, or a watermark may have advanced past data that arrives later. Design for replay from the source log, make sinks idempotent, and keep enough retention to reprocess the worst realistic window. If you cannot replay, you do not have a pipeline; you have a one-way door.</p>
+
+<div class="codeWrap"><pre><code># Batch: bounded input, recompute the whole partition on failure
+import duckdb
+duckdb.sql("""
+    COPY (
+        SELECT user_id, sum(amount_cents) AS lifetime_cents
+        FROM read_parquet('events/*.parquet')
+        GROUP BY user_id
+    ) TO 'lifetime.parquet' (FORMAT parquet);
+""")
+
+# Streaming: unbounded input, keep state, emit on every event
+import json
+from confluent_kafka import Consumer
+c = Consumer({"bootstrap.servers": "kafka:9092", "group.id": "spend",
+              "auto.offset.reset": "earliest"})
+c.subscribe(["payments"])
+state = {}
+
+def emit(user_id, cents):
+    print(user_id, cents)
+
+while True:
+    msg = c.poll(1.0)
+    if msg is None or msg.error():
+        continue
+    event = json.loads(msg.value())
+    state[event["user_id"]] = state.get(event["user_id"], 0) + event["amount_cents"]
+    emit(event["user_id"], state[event["user_id"]])
+    c.commit(asynchronous=False)  # at-least-once; dedupe downstream</code></pre></div>
+
+<h3 id="ch15-lambda-kappa" data-toc>15.3 Lambda and Kappa Architectures</h3>
+<p class="topic-desc">Lambda and Kappa are two ways to reconcile a fast, approximate view with a slow, authoritative one. The argument is about where complexity lives, not whether it exists.</p>
+
+<h4>Lambda's three layers</h4>
+<p>Lambda architecture runs a batch layer over the full history, a speed layer over recent events, and a serving layer that merges them. The batch layer is authoritative and can be recomputed; the speed layer hides the batch layer's latency. The original justification was that batch processing was cheap and reliable while stream processing was approximate and hard to operate.</p>
+
+<h4>Kappa's single path</h4>
+<p>Kappa argues that a replayable log makes the batch layer redundant: the streaming job is the only code, and reprocessing means replaying the log from an earlier offset into a new job version. One codebase removes the semantic drift between batch and speed implementations, which is the classic Lambda failure: the two paths disagree and nobody knows which number is right.</p>
+
+<h4>Where Lambda still wins</h4>
+<p>Kappa assumes the log retains everything you may need to replay, which is expensive at petabyte scale, and it assumes the streaming job can process history at an acceptable cost. Long lookback joins, model training, and heavy graph algorithms are still cheaper in batch. Regulated environments may also require a periodic full recomputation from immutable storage, independent of the streaming path.</p>
+
+<h4>A pragmatic hybrid</h4>
+<p>Most modern stacks are neither pure Lambda nor pure Kappa. They stream into open table formats, use a batch engine for compaction and backfill, and treat the table as the shared contract. The streaming job writes the same tables the batch job reads, so there is one definition of truth even if there are two execution modes. Share the transformation logic where possible and reconcile explicitly where not.</p>
+
+<div class="codeWrap"><pre><code>-- Lambda serving layer: batch wins for old data, speed wins for recent
+SELECT * FROM batch_hourly
+WHERE hour &lt; current_date - 1
+UNION ALL
+SELECT * FROM speed_hourly
+WHERE hour >= current_date - 1;</code></pre></div>
+
+<h3 id="ch15-lake-warehouse-lakehouse" data-toc>15.4 Lake, Warehouse, Lakehouse</h3>
+<p class="topic-desc">The three terms describe who owns the metadata, the compute, and the file format. That ownership determines cost, lock-in, and who is on call when a reader sees half a write.</p>
+
+<h4>Three storage philosophies</h4>
+<p>A data lake is object storage plus files: cheap, elastic, schema-on-read, and indifferent to who wrote the data. That freedom is also its weakness. Without a catalog and ACID metadata, readers see partial writes, small files, and schemas that drift. A warehouse is a managed, structured system with a catalog, optimizer, and transactional guarantees; it is fast and governed, but proprietary formats and compute-storage coupling raise cost and lock-in.</p>
+
+<h4>What the lakehouse adds</h4>
+<p>A lakehouse keeps data in open files on object storage but adds a table format such as Iceberg, Delta Lake, or Hudi with a metadata layer: snapshots, manifests, partition specs, and a transaction log. That gives ACID commits, time travel, schema evolution, and multiple engines reading the same table. The table format does not make storage fast by itself; it makes concurrent readers and writers correct, and it lets engines prune files using metadata instead of listing directories.</p>
+
+<h4>When a warehouse still wins</h4>
+<p>If a single team, a single engine, and a moderate data volume are the reality, a warehouse is less to operate. Lakehouses shift work onto you: catalog choice, compaction, file sizing, snapshot expiry, and access control across engines. Choose the lakehouse when multiple engines or teams must share data, when storage-compute separation is a real cost lever, or when open formats are a compliance or portability requirement.</p>
+
+<h4>Operating the lakehouse</h4>
+<p>Treat table maintenance as production work. Small files accumulate from streaming writes, manifests grow, and snapshots retain deleted data. Schedule compaction, rewrite manifests, expire snapshots, and run orphan-file cleanup with care: deleting a file that a concurrent reader still references corrupts a query. Catalog backups and a tested restore procedure matter more here than in a warehouse, where the vendor owns that layer.</p>
+
+<div class="codeWrap"><pre><code>-- Iceberg: partitions are metadata, not directory conventions
+CREATE TABLE lake.db.events (
+  user_id BIGINT,
+  event_type STRING,
+  ts TIMESTAMP
+) USING iceberg
+PARTITIONED BY (days(ts), bucket(16, user_id));
+
+-- Time travel and incremental reads are metadata operations
+SELECT * FROM lake.db.events VERSION AS OF 1234567890;</code></pre></div>
+
+<h3 id="ch15-etl-elt-orchestration" data-toc>15.5 ETL, ELT and Orchestration</h3>
+<p class="topic-desc">The pipeline is not the transform; it is the contract, the schedule, the retry policy, and the evidence that yesterday's number was right.</p>
+
+<h4>ETL versus ELT</h4>
+<p>ETL transforms before loading; ELT loads raw data first and transforms inside the warehouse or lakehouse. ELT won because storage became cheap and warehouse compute became elastic: keeping the raw immutable copy lets you fix a transformation without re-extracting from the source, and SQL transforms are easier to test and version than bespoke extraction code. ETL still makes sense when the target must never see raw PII, or when the source is expensive to read and the transform is a filter.</p>
+
+<h4>Idempotency and backfills</h4>
+<p>Every task must be safe to run twice. A merge on a natural key, an insert-overwrite of a partition, or a delete-and-reload of a bounded window is idempotent; an append is not. Backfills are the test: if reprocessing last month duplicates rows or doubles revenue, the pipeline is broken even if the daily run looks fine. Design the partition key and the write disposition before writing the transform.</p>
+
+<h4>Orchestration, lineage, and SLAs</h4>
+<p>An orchestrator owns dependencies, retries, scheduling, and visibility. Airflow's DAGs are explicit but task-centric; Dagster's assets are data-centric and make lineage first-class; Prefect trades some structure for Python-native flow. Whichever you choose, encode ownership, freshness SLAs, and failure policy in the pipeline, not in a wiki. Lineage is not decoration: it is how you answer “what downstream tables are wrong?” during an incident.</p>
+
+<h4>Quality gates</h4>
+<p>Check data where it enters and where it is consumed. Uniqueness, non-null keys, accepted values, row-count deltas, and freshness are cheap; distribution drift and cross-table reconciliation catch subtler breakage. Fail the run or quarantine the partition, but do not silently drop bad rows: a dashboard that is quietly missing five percent of orders is worse than one that is visibly stale.</p>
+
+<div class="codeWrap"><pre><code>-- dbt model: incremental ELT inside the warehouse
+{{ config(materialized='incremental', unique_key='order_id') }}
+
+SELECT order_id, customer_id, status, total_cents, updated_at
+FROM {{ ref('stg_orders') }}
+{% if is_incremental() %}
+WHERE updated_at > (SELECT coalesce(max(updated_at), '1970-01-01') FROM {{ this }})
+{% endif %}</code></pre></div>
+
+<h3 id="ch15-columnar-partitioning" data-toc>15.6 Columnar Formats and Partitioning</h3>
+<p class="topic-desc">Columnar storage and partitioning are both about reading less. One reduces the bytes per row group; the other reduces the number of row groups the planner ever considers.</p>
+
+<h4>Why columns compress and scan faster</h4>
+<p>Parquet stores values by column within row groups, with the footer holding statistics and offsets. A query that reads two columns never touches the others. Values in a column share a type and often a distribution, so dictionary encoding, run-length encoding, and delta encoding work far better than they do on mixed rows. Vectorized execution then operates on compressed batches, and predicate pushdown can skip a row group entirely using min/max statistics.</p>
+
+<h4>Partition pruning and its limits</h4>
+<p>Partitioning turns a filter into directory or manifest pruning: if the query says <code>event_date = '2026-01-01'</code>, the engine reads one partition instead of all of them. The filter must be expressed on the partition column, not wrapped in a function that hides it from the planner. Over-partitioning by a high-cardinality column creates millions of tiny directories and files; under-partitioning forces full scans. Iceberg's hidden partitioning and partition evolution avoid the classic Hive trap where changing the key requires rewriting every path.</p>
+
+<h4>Small files and compaction</h4>
+<p>Object stores are optimized for large sequential reads, and every file has metadata and open cost. A streaming writer that commits every minute produces thousands of small files per day, and query planning becomes slower than the query. Compact regularly to files in the hundreds of megabytes, but do not compact so aggressively that you rewrite the whole table for every batch. The right size depends on the engine, the workload, and how often the table is read.</p>
+
+<h4>Choosing partition keys</h4>
+<p>Partition on the columns most queries filter by, with a cardinality that keeps partitions large enough to matter: usually a date, sometimes a tenant or region. Use clustering or sort order inside the file for secondary filters. Measure with query plans and file statistics rather than intuition; a partition key that looks natural in the domain model may be useless in the access pattern.</p>
+
+<div class="codeWrap"><pre><code># Python: inspect Parquet metadata before tuning file sizes
+import pyarrow.parquet as pq
+f = pq.ParquetFile("events/date=2026-01-01/part-000.parquet")
+print(f.metadata.num_rows, f.metadata.num_row_groups)
+print(f.schema_arrow.names)
+# Read only two columns: the rest is never decompressed
+t = f.read(columns=["user_id", "amount_cents"])</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- Pruning works when the filter is on the partition column
+SELECT count(*) FROM events WHERE event_date = DATE '2026-01-01';
+
+-- This scans every partition: the function hides the column from the planner
+SELECT count(*) FROM events WHERE year(event_date) = 2026;</code></pre></div>
+
+<h3 id="ch15-stream-semantics" data-toc>15.7 Stream Processing Semantics</h3>
+<p class="topic-desc">A streaming system is a distributed state machine with a clock. Most production bugs are disagreements about which clock, which state, and what “processed once” means.</p>
+
+<h4>Event time is the only time that means anything</h4>
+<p>Processing time is when the machine saw the event; event time is when it happened. A mobile client that was offline for an hour delivers a burst of old events, and a processing-time window attributes them to the wrong minute. Event-time windows are reproducible: replaying the same events produces the same result. Processing-time windows are cheaper and sometimes appropriate for operational metrics, but they cannot be reconciled with the source of truth.</p>
+
+<h4>Watermarks and late data</h4>
+<p>A watermark is the engine's claim that no more events earlier than a timestamp are expected. It drives window closure and state cleanup, and it is always a heuristic. Set allowed lateness for the tail you are willing to wait for, and decide explicitly what happens to later events: drop, update the window, or route to a side output. A watermark that never advances because one partition is idle will hold state forever; a watermark that jumps too far closes windows early.</p>
+
+<h4>Exactly-once is a pipeline property</h4>
+<p>Exactly-once is not a property of a function; it is the combination of replayable source offsets, checkpointed state, and an atomic or idempotent sink. Kafka transactions, Flink checkpoints, and upserts on a primary key each solve part of it. If the sink is a plain append, at-least-once is the honest description, and deduplication belongs downstream. Do not claim exactly-once without naming how the sink commits.</p>
+
+<h4>State, checkpoints, and backpressure</h4>
+<p>Stateful operators keep keys, windows, and joins in a state backend; checkpoints snapshot that state and the source offsets together. Large state means slow checkpoints, slow recovery, and more expensive storage. Backpressure is the system's way of saying the sink cannot keep up: if the operator blocks, the source should slow down rather than buffer without bound. Watch checkpoint duration, state size, and consumer lag together; each alone is misleading.</p>
+
+<div class="codeWrap"><pre><code>-- Flink SQL: event-time tumbling window with a watermark
+CREATE TABLE clicks (
+  user_id STRING,
+  url STRING,
+  clicked_at TIMESTAMP(3),
+  WATERMARK FOR clicked_at AS clicked_at - INTERVAL '10' SECOND
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'clicks',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'format' = 'json'
+);
+
+SELECT window_start, window_end, COUNT(*) AS clicks
+FROM TABLE(TUMBLE(TABLE clicks, DESCRIPTOR(clicked_at), INTERVAL '1' MINUTE))
+GROUP BY window_start, window_end;</code></pre></div>
+
+<h3 id="ch15-worked-pipeline" data-toc>15.8 A Worked Pipeline</h3>
+<p class="topic-desc">A clickstream pipeline is a good test case because it has every hard part at once: late data, deduplication, PII, replay, and two consumers with different freshness needs.</p>
+
+<h4>Requirements and data contract</h4>
+<p>Suppose a product team wants clickstream sessions, funnel metrics, and a feature table for a recommender, with a five-minute freshness target and a one-day reprocessing window. Define the event contract first: event_id, user_id, session_id, event_type, url, occurred_at, received_at, and a schema version. Validate at ingestion, reject or quarantine malformed events, and never let a producer change a field's meaning without a version bump.</p>
+
+<h4>Architecture</h4>
+<p>Producers write to Kafka, keyed by user_id so a session stays ordered within a partition. A Flink job parses and deduplicates by event_id, joins a small product dimension, and writes a bronze table in Iceberg with exactly-once checkpoints. A scheduled Spark or Trino job builds silver sessions and gold funnel aggregates; dbt models express the business logic, and a feature job publishes the recommender table. The BI tool and the feature store read the gold layer, never the bronze layer.</p>
+
+<h4>Correctness and replay</h4>
+<p>Deduplicate at the earliest stateful point, keep raw events immutable, and make every downstream write a merge on a deterministic key. Late events are handled by event-time windows with allowed lateness, and a daily reconciliation compares streaming counts with batch counts. When logic changes, replay into a new table or partition, validate, and swap; never mutate the old result in place while consumers are reading it.</p>
+
+<h4>Cost and operations</h4>
+<p>Kafka retention, Flink state, and object-store requests are the recurring costs; compaction and small-file cleanup are the hidden ones. Set SLOs for freshness, completeness, and query latency, and alert on lag, checkpoint failures, and schema rejects. Keep a runbook for the three likely incidents: a stuck watermark, a poisoned event, and a sink that is committing duplicates.</p>
+
+<div class="codeWrap"><pre><code>-- Streaming write into the bronze table: keep the first copy of each event_id
+INSERT INTO lake.bronze.clicks
+SELECT user_id, session_id, event_type, url, clicked_at, received_at
+FROM (
+  SELECT *,
+         ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY received_at) AS rn
+  FROM clicks
+  WHERE url IS NOT NULL
+)
+WHERE rn = 1;</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch16-search-recs" data-toc>16 &middot; Day 16: Search and Recommendation Engines</h2>
+<p class="topic-desc">Search and recommendation are both ranking problems, but they optimize different questions. Search asks “which documents satisfy this expressed need?”; recommendation asks “which item should this person see next, without being asked?” Both depend on an index, a feature pipeline, and an evaluation loop that is easy to fool.</p>
+
+<h3 id="ch16-search-anatomy" data-toc>16.1 Anatomy of a Search System</h3>
+<p class="topic-desc">Search is a distributed read path wrapped around an index that is always slightly behind reality. The design question is which parts must be exact and which can be approximate.</p>
+
+<h4>The write path</h4>
+<p>Documents enter through connectors or crawlers, are parsed (HTML, PDF, JSON), normalized, enriched with entities or embeddings, analyzed into terms, and written to an index. Each document needs a stable identifier so an update replaces the old version rather than appending a duplicate; deletes are usually tombstones until a segment merge removes them. The write path is a data pipeline, and it deserves the same idempotency and schema discipline as any other: a bad analyzer or a field that changes type can silently make a whole corpus unsearchable.</p>
+
+<h4>The read path</h4>
+<p>A query is parsed, spell-corrected, tokenized, and interpreted: is this a product name, a question, a filter, a navigational request? Retrieval then produces candidates from lexical matching, vector similarity, or both, applies filters, and hands a manageable set to ranking. Ranking may use a learned model, a cross-encoder, business rules, or a blend of all three; the response adds facets, highlights, and pagination. Every stage is a place where recall can be lost, so measure the funnel rather than only the final result.</p>
+
+<h4>Latency budgets</h4>
+<p>A search page has a budget of roughly 200–300 ms at p99 before it feels sluggish, and the budget is shared across network, query understanding, retrieval, ranking, and rendering. Fanout makes tail latency the real enemy: a query to twenty shards waits for the slowest useful shard, so one slow node can dominate p99 even when the median is fine. Hedged requests, per-shard timeouts, partial results, and caching are the standard defenses. Measure from the client or edge, not from the search node's own timer.</p>
+
+<h4>Search, database, or vector index</h4>
+<p>Use a transactional database for exact lookups, joins, and writes that must be correct; use a search engine for text relevance, facets, and fuzzy matching; use a vector index for semantic similarity over embeddings. Hybrid retrieval, lexical plus dense with a fusion step, is the common 2026 default because each method fails differently: BM25 is precise on rare terms, embeddings handle paraphrase. Do not make the search cluster your system of record. It is an eventually consistent derived view, and it must be rebuildable from the source of truth.</p>
+
+<div class="codeWrap"><pre><code>POST /products/_search
+Content-Type: application/json
+
+{
+  "query": {
+    "multi_match": {
+      "query": "wireless noise cancelling headphones",
+      "fields": ["title^3", "description", "brand^2"]
+    }
+  },
+  "size": 20
+}</code></pre></div>
+
+<h3 id="ch16-inverted-index-bm25" data-toc>16.2 Inverted Index and BM25</h3>
+<p class="topic-desc">The inverted index is the data structure that makes search possible; BM25 is the scoring function that made it useful for three decades. Both are simpler than the products built around them.</p>
+
+<h4>Postings, not documents</h4>
+<p>An inverted index maps each term to a postings list: the documents containing it, the term frequency in each, and optionally the positions of each occurrence. A document store keeps the original fields for retrieval and highlighting; a forward index maps document to terms when needed. Postings are compressed by delta-encoding document IDs and using variable-byte or bit-packed integers, with positions often in a separate stream. Segments are immutable, so updates create new segments and deletes are tombstones; background merges reclaim space and improve query speed.</p>
+
+<h4>BM25 in one paragraph of math</h4>
+<p>BM25 scores a document for a query as the sum over query terms of an inverse document frequency term multiplied by a saturated term-frequency term. The IDF rewards rare terms; the frequency term rises quickly and then flattens, so the tenth occurrence matters much less than the second; and the length normalization prevents long documents from winning merely by containing more words. The two knobs are <code>k1</code>, which controls saturation, and <code>b</code>, which controls length normalization. Typical values are <code>k1 = 1.2</code> and <code>b = 0.75</code>, but they are corpus-dependent and worth tuning against judgments.</p>
+
+<h4>Analyzers decide what is searchable</h4>
+<p>An analyzer is a tokenizer plus filters: lowercase, stemming, stop words, synonyms, edge n-grams. Index-time and query-time analyzers must agree, or a query for “running” will not match an index that stored “run”. Keep a keyword subfield for exact filters and aggregations, because a stemmed text field cannot answer “show me only the SKU”. Language analyzers help, but they are not magic; product names and code identifiers often need a custom analyzer that preserves punctuation. Ranking cannot recover from an analyzer that discarded the distinguishing term.</p>
+
+<h4>Scaling the index</h4>
+<p>Shard by document, replicate for availability and read throughput, and accept that every query fans out to every shard of an index. The coordinating node merges top-k results, so per-shard recall must be generous enough that the global top-k is correct. Hot shards come from poor routing or skewed tenants, not from shard count alone. For vector indexes, memory is the constraint: HNSW graphs live in RAM, and a large embedding model can cost more than the documents it indexes.</p>
+
+<div class="codeWrap"><pre><code># Python: a minimal BM25 scorer, useful for understanding the knobs
+import math
+from collections import Counter
+
+def bm25(docs, query, k1=1.2, b=0.75):
+    n = len(docs)
+    avgdl = sum(len(d) for d in docs) / n
+    df = Counter(term for d in docs for term in set(d))
+    scores = {}
+    for i, d in enumerate(docs):
+        tf = Counter(d)
+        score = 0.0
+        for term in query:
+            if term not in tf:
+                continue
+            idf = math.log(1 + (n - df[term] + 0.5) / (df[term] + 0.5))
+            denom = tf[term] + k1 * (1 - b + b * len(d) / avgdl)
+            score += idf * tf[term] * (k1 + 1) / denom
+        scores[i] = score
+    return sorted(scores.items(), key=lambda kv: kv[1], reverse=True)</code></pre></div>
+
+<h3 id="ch16-elasticsearch-opensearch" data-toc>16.3 Operating Elasticsearch and OpenSearch</h3>
+<p class="topic-desc">Elasticsearch and OpenSearch are distributed Lucene clusters. Most outages are capacity, mapping, or shard-allocation mistakes rather than query bugs.</p>
+
+<h4>Cluster topology and shard math</h4>
+<p>Run at least three dedicated master-eligible nodes so a quorum survives one loss; keep data and coordinating roles separate once the cluster is large. A shard is a Lucene index and the unit of routing, so too few shards limit parallelism and too many multiply heap, file handles, and recovery time. A common target is 10–50 GB per shard, adjusted for query patterns and node count. Give the JVM no more than half of RAM and no more than roughly 31 GB so compressed object pointers remain enabled; leave the rest for the filesystem cache, which is where Lucene actually reads from.</p>
+
+<h4>Mapping and indexing discipline</h4>
+<p>Declare mappings explicitly and set dynamic mapping to strict or false for untrusted documents. Use <code>text</code> for full-text fields and <code>keyword</code> for filters, aggregations, and sorting; know that <code>doc_values</code> makes the latter cheap and that fielddata on text is a heap hazard. Deeply nested objects multiply documents and can trigger a mapping explosion when every JSON key becomes a field. Bulk index with bounded concurrency and honor 429 responses with backoff; the refresh interval is a durability and freshness trade-off, not a performance knob to set to zero in production.</p>
+
+<h4>Lifecycle, snapshots, and recovery</h4>
+<p>Use ILM or ISM to move indices from hot to warm to cold and finally delete them, and keep snapshots in object storage with a tested restore procedure. Disk watermarks (typically 85% low, 90% high, 95% flood stage) are allocation controls, not suggestions: a full disk turns the cluster read-only. Understand how replicas recover after a node restart and how long a large shard takes to relocate. An upgrade plan that ignores snapshot compatibility and plugin versions is a plan to be down longer than necessary.</p>
+
+<h4>The incidents you will actually have</h4>
+<p>Expect mapping explosion, overallocated shards, JVM pressure and long GC pauses, disk watermark breaches, split-brain from a bad discovery configuration, a single hot node, and a bulk queue that rejects writes under load. Watch cluster health, pending tasks, thread pools, segment counts, search and indexing latency, and rejection rates together. A yellow cluster with one unassigned replica is often benign; a green cluster with a saturated search thread pool is not.</p>
+
+<div class="codeWrap"><pre><code>PUT _index_template/products
+{
+  "index_patterns": ["products-*"],
+  "template": {
+    "settings": {
+      "number_of_shards": 6,
+      "number_of_replicas": 1,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "sku": {"type": "keyword"},
+        "title": {"type": "text", "analyzer": "english"},
+        "price_cents": {"type": "long"},
+        "created_at": {"type": "date"}
+      }
+    }
+  }
+}</code></pre></div>
+
+<h3 id="ch16-ranking-evaluation" data-toc>16.4 Ranking and Evaluation</h3>
+<p class="topic-desc">Ranking is where search becomes a product. Evaluation is where it becomes engineering instead of taste.</p>
+
+<h4>Retrieval metrics versus ranking metrics</h4>
+<p>Retrieval is judged by recall at k: did the relevant documents make the candidate set? Ranking is judged by order-sensitive measures: precision at k, mean average precision, mean reciprocal rank, and NDCG with graded relevance. Each answers a different question. Recall@100 tells you whether the reranker had a chance; NDCG@10 tells you whether the final page is good. Report the metric at the k the product actually uses, with confidence intervals, and always include a trivial baseline such as BM25 or popularity.</p>
+
+<h4>Learning to rank</h4>
+<p>Learning-to-rank models take query, document, and context features and optimize either a pointwise relevance score, pairwise preferences, or a listwise objective such as LambdaMART. Features might include BM25 per field, click rates, freshness, price, and embedding similarity. A cross-encoder that reads query and document together is usually stronger than a bi-encoder but far more expensive, so it reranks only the top tens or hundreds. Feature freshness and train-serving skew matter more than the choice between two gradient-boosted trees.</p>
+
+<h4>Click data is biased</h4>
+<p>Clicks are not relevance labels. Users click what they see, in the order they see it, and they trust the snippet; position bias alone can make a mediocre result look excellent. Counterfactual methods, inverse propensity weighting, and interleaving experiments try to correct for this, but human judgments and curated evaluation sets remain necessary for high-stakes queries. An LLM judge is a scalable annotator, not ground truth: it has its own position, verbosity, and self-preference biases, so validate it against humans before trusting it.</p>
+
+<h4>Shipping a ranking change</h4>
+<p>Run offline evaluation on a frozen set, inspect the worst regressions by query class, then run an online A/B test with guardrails for latency, revenue, diversity, and zero-result rate. Predefine the primary metric and the sample size; peeking at results inflates false positives. Segment by device, locale, and query type, because an aggregate win can hide a catastrophic regression for one group. Keep a long-term holdout to detect novelty effects, and have a rollback path that does not depend on redeploying the search cluster.</p>
+
+<div class="codeWrap"><pre><code># Python: NDCG with graded relevance
+import math
+
+def ndcg(grades, k=10):
+    dcg = sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(grades[:k]))
+    ideal = sorted(grades, reverse=True)[:k]
+    idcg = sum((2**g - 1) / math.log2(i + 2) for i, g in enumerate(ideal))
+    return dcg / idcg if idcg else 0.0
+
+print(round(ndcg([3, 0, 2, 1], k=4), 3))</code></pre></div>
+
+<h3 id="ch16-autocomplete" data-toc>16.5 Autocomplete</h3>
+<p class="topic-desc">Autocomplete is a latency product disguised as a search feature. It must feel instantaneous, tolerate typos, and never suggest something embarrassing.</p>
+
+<h4>Three implementations</h4>
+<p>A trie in memory gives fast prefix lookup and easy top-k per node, but it is single-process and memory-hungry. A search engine's completion suggester uses a finite-state transducer over weighted inputs, which is compact and handles ranking weights well. Edge n-grams index every prefix as a token, which is flexible but multiplies index size. Redis sorted sets per prefix are simple and fast for small vocabularies, at the cost of many keys and manual trimming. Choose by vocabulary size, update rate, and whether you need typo tolerance.</p>
+
+<h4>Ranking suggestions</h4>
+<p>Raw prefix matches are not enough. Blend popularity, recency, personalization, and context, with an exact-prefix boost so typing “wire” still surfaces “wireless” before a popular but unrelated phrase. Deduplicate near-identical suggestions, apply safety and policy filters, and respect permissions: a suggestion that reveals another tenant's document is a data leak, not a ranking bug. Log impressions and selections so the ranking can be evaluated rather than guessed.</p>
+
+<h4>Latency and caching</h4>
+<p>The target is often under 50 ms at p99, which means the request usually must be served from a cache or an edge location. Debounce keystrokes, cancel stale requests, and cache the top prefixes with a short TTL. Precompute suggestions for head queries and fall back to a search-engine prefix query for the long tail. A single hot prefix can overwhelm one shard; replicate or shard the suggestion service by prefix hash.</p>
+
+<h4>Failure modes</h4>
+<p>Unbounded prefix keys exhaust memory; trending terms go stale or offensive; personalization leaks one user's history to another; and filters applied after truncation produce empty suggestion lists. Test with real query logs, including misspellings and non-Latin scripts, and keep a deny-list process that is faster than the incident it prevents.</p>
+
+<div class="codeWrap"><pre><code># Redis: a tiny prefix index with popularity scores
+ZADD suggest:prefix:wir 42 "wireless headphones"
+ZADD suggest:prefix:wir 17 "wireless mouse"
+ZREVRANGE suggest:prefix:wir 0 9
+
+# Trim the long tail so memory cannot grow without bound
+ZREMRANGEBYRANK suggest:prefix:wir 1000 -1</code></pre></div>
+
+<h3 id="ch16-recommenders" data-toc>16.6 Recommender Systems</h3>
+<p class="topic-desc">A recommender is not a model; it is a funnel of retrieval, ranking, and policy, wrapped in an evaluation loop that changes the data it learns from.</p>
+
+<h4>The funnel, not one model</h4>
+<p>Candidate generation reduces millions of items to thousands cheaply; ranking scores those candidates with richer features; re-ranking applies diversity, freshness, business rules, and exposure caps. Each stage has a different latency budget and a different objective. Optimizing the final model without measuring candidate recall is a common mistake: a perfect ranker cannot recover an item that retrieval never produced.</p>
+
+<h4>Retrieval with embeddings and ANN</h4>
+<p>Retrieval can be collaborative (item-item co-occurrence, matrix factorization, ALS), content-based (item embeddings from text or images), or a two-tower neural model that embeds users and items into one space. Approximate nearest-neighbor indexes such as HNSW or IVF trade recall for latency and memory. Embeddings go stale as catalogs and behavior change, so the retrieval index needs a rebuild and versioning strategy, not a one-time training job.</p>
+
+<h4>Ranking and objectives</h4>
+<p>The ranker sees user, item, and context features and predicts a business objective: click, conversion, watch time, or revenue. Multi-objective systems blend predictions with weights, calibrate scores across models, and apply constraints such as “no more than two items from one brand.” Gradient-boosted trees remain strong on tabular features; neural models help with sequences and high-cardinality IDs. The objective is a product decision, not a purely technical one.</p>
+
+<h4>Evaluation and feedback loops</h4>
+<p>Offline metrics such as recall@k and NDCG correlate weakly with online outcomes. Online, measure CTR, conversion, retention, and diversity with a holdout and a pre-registered decision rule. Logged data reflects the policy that produced it, so popularity and position bias compound; exploration, propensity logging, and deliberate diversity constraints are how you keep learning. A recommender that only shows what worked yesterday will slowly stop working.</p>
+
+<div class="codeWrap"><pre><code># Python: item-item cosine similarity from implicit feedback
+import numpy as np
+from sklearn.metrics.pairwise import cosine_similarity
+
+# rows are items, columns are users; 1 means the user interacted
+item_user = np.array([[1, 0, 1, 0],
+                      [0, 1, 1, 0],
+                      [1, 1, 0, 1]], dtype=float)
+sim = cosine_similarity(item_user)
+
+def similar(item_id, k=2):
+    scores = sim[item_id].copy()
+    scores[item_id] = -1
+    return np.argsort(scores)[::-1][:k]
+
+print(similar(0))</code></pre></div>
+
+<h3 id="ch16-features-cold-start" data-toc>16.7 Features, Feedback Loops and Cold Start</h3>
+<p class="topic-desc">Models are cheap to swap and features are expensive to get right. Most “the model is bad” investigations end at a feature that was computed with future data or served differently than it was trained.</p>
+
+<h4>Online and offline features must mean the same thing</h4>
+<p>A feature store exists to make one definition serve both training and inference, with point-in-time correctness offline and low latency online. If the offline pipeline computes a 30-day order count with a different time zone or a different join than the online service, the model learns a relationship that does not exist at serving time. Share transformation code, test parity on the same entity and timestamp, and monitor online feature distributions for drift.</p>
+
+<h4>Leakage is the default</h4>
+<p>Leakage appears when a feature contains information from after the label, when aggregates include the current event, or when a random split puts the same user on both sides of train and test. Use time-based splits, define the label window explicitly, and build features as of the prediction timestamp. A suspiciously high offline AUC is a warning, not a triumph. The cheapest test is to ask, for each feature, “could this value have been known at the moment we made the decision?”</p>
+
+<h4>Feedback loops</h4>
+<p>The system learns from what it chose to show, not from what it could have shown. Position bias, exposure bias, and delayed conversions distort the labels; popularity begets popularity; and a filter bubble can improve short-term engagement while shrinking the catalog users see. Log propensities, hold back a random slice, explore deliberately, and measure diversity and long-term retention alongside click-through. Feedback loops are a data-collection design problem before they are a modeling problem.</p>
+
+<h4>Cold start as exploration</h4>
+<p>A new user has no history and a new item has no interactions. Use content features for items, an onboarding survey or contextual signals for users, and a bandit or epsilon-greedy policy to trade exploration for exploitation. Fall back to popular, regional, or editorially curated items, but label the fallback so you can measure how quickly users leave it. Cold start is not a bug to eliminate; it is a continuous exploration budget.</p>
+
+<div class="codeWrap"><pre><code>-- Point-in-time join: only features known before the label timestamp
+SELECT e.user_id, e.event_ts, f.orders_30d
+FROM events e
+LEFT JOIN LATERAL (
+  SELECT count(*) AS orders_30d
+  FROM orders o
+  WHERE o.user_id = e.user_id
+    AND o.created_at >= e.event_ts - INTERVAL '30 days'
+    AND o.created_at &lt;= e.event_ts
+) f ON true;</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch17-global-scale" data-toc>17 &middot; Day 17: Designing for Global Scale</h2>
+<p class="topic-desc">Global scale is not a bigger version of a single-region system. Users are spread across continents, round-trip time becomes a design constraint, data has a legal home, and every extra region multiplies both resilience and cost. This chapter separates what physics forbids from what architecture can fix.</p>
+
+<h3 id="ch17-latency-physics" data-toc>17.1 The Physics of Latency</h3>
+<p class="topic-desc">You cannot optimize your way below the speed of light. You can only decide where to put computation and data so the unavoidable distance is paid as rarely as possible.</p>
+
+<h4>Distance is a floor, not a target</h4>
+<p>Light in fiber travels at roughly two-thirds of its vacuum speed, about 200,000 km/s. A round trip is there and back, so the theoretical minimum for a New York–London request is around 56 ms before a single router, TLS handshake, or database query is involved. San Francisco–Tokyo is about 83 ms, Singapore–Frankfurt about 100 ms, and those are optimistic numbers. Real paths add routing detours, congestion, queuing, and application processing. If your p99 budget is 100 ms and the user is 8,000 km from your only region, physics has already spent most of it.</p>
+
+<h4>The latency budget of a request</h4>
+<p>Break the budget into hops: client to edge, edge to origin, origin to database, and back. Each hop has a propagation floor plus queueing and processing. TLS 1.3 and connection reuse remove round trips; QUIC can remove more on a lossy path; connection pools and keep-alives matter more than micro-optimizing JSON. Serialization and fanout are multipliers: ten sequential cross-region calls cost ten times the distance. Draw the budget as a table before choosing a topology, because it tells you which hop must disappear.</p>
+
+<h4>What caching and edge can and cannot fix</h4>
+<p>Caching and edge execution remove repeated trips for data that can be stale: static assets, catalog pages, public profiles, feature lookups. They cannot remove the trip for a write that must be durably committed in a home region, for a strongly consistent read after a write, or for a query whose data is not cacheable. For those, the only real fixes are moving the data closer, partitioning by home region, or accepting the latency explicitly. Adding a cache in front of a write path is not a solution; it is a second consistency problem.</p>
+
+<h4>Measure the path, not the server</h4>
+<p>Server-side latency is the easiest number to collect and the most misleading. Use real-user monitoring for client-side timing, synthetic probes from representative networks, and distributed traces to see where the time actually goes. Clock skew between regions can make a trace lie; compare spans by duration rather than absolute timestamps. Watch the tail, because a global system's p99 is often a routing or retry artifact rather than slow code.</p>
+
+<div class="codeWrap"><pre><code># Python: theoretical round-trip floor for a one-way distance
+FIBER_KMS_PER_SEC = 200_000
+
+def rtt_ms(one_way_km):
+    # light in fiber is about two-thirds of c; RTT is there and back
+    return (2 * one_way_km / FIBER_KMS_PER_SEC) * 1000
+
+for city, km in [("New York-London", 5_600), ("San Francisco-Tokyo", 8_300)]:
+    print(city, round(rtt_ms(km), 1), "ms")</code></pre></div>
+
+<h3 id="ch17-multi-region" data-toc>17.2 Multi-Region Topologies</h3>
+<p class="topic-desc">Multi-region is a spectrum from “a backup exists somewhere” to “every region serves writes.” The right point is set by RTO, RPO, consistency, and budget, not by fashion.</p>
+
+<h4>Four topologies</h4>
+<p><strong>Active-passive</strong> runs one serving region and a warm or cold standby; failover is a routing change and possibly a data promotion. <strong>Active-active</strong> serves reads and writes everywhere, which sounds ideal until two regions update the same record. <strong>Read-local, write-global</strong> serves reads near users while all writes go to a primary region; it is simple and often fast enough. <strong>Cell-based or home-region</strong> partitions tenants or users by region so each write has exactly one owner, while a global directory handles discovery. Each topology has a different failure mode, and the failure mode is the design.</p>
+
+<h4>Choosing by RTO and RPO</h4>
+<p>Recovery time objective is how long the system may be down; recovery point objective is how much data may be lost. A cold standby with backups can meet hours of RTO and minutes of RPO cheaply. A warm standby with continuous replication can meet minutes of RTO and seconds of RPO. Active-active can meet near-zero RTO but does not automatically give near-zero RPO: if a region's unreplicated writes are lost, the data is still gone. Write down the targets, then test them with a real failover, because an untested RTO is a hope.</p>
+
+<h4>The data tier decides</h4>
+<p>Application servers are easy to duplicate; data is not. A single-primary database with cross-region replicas is simple but failover may lose the replication tail. Synchronous quorum commits guarantee no loss but add a round trip to the farthest quorum member, which can be 100 ms or more. Multi-primary systems need conflict resolution, and region-owned partitions avoid conflicts by construction. Choose the data topology first, then make the stateless tier match it.</p>
+
+<h4>Failure domains and blast radius</h4>
+<p>Assume a region, an availability zone, a service, and a dependency can each fail. Keep capacity for N+1 regions, avoid a global control plane that every request needs, and test what happens when the global load balancer, DNS, or identity provider is degraded. Correlated failure is the trap: two “independent” regions that share a database, a certificate, or a deployment pipeline are one failure domain. Document the blast radius of each dependency and cap it deliberately.</p>
+
+<div class="codeWrap"><pre><code># Terraform: latency-based DNS with health-checked regional targets
+resource "aws_route53_record" "api" {
+  zone_id = var.zone_id
+  name    = "api.example.com"
+  type    = "A"
+
+  latency_routing_policy {
+    region = "us-east-1"
+  }
+
+  alias {
+    name                   = aws_lb.api_us.dns_name
+    zone_id                = aws_lb.api_us.zone_id
+    evaluate_target_health = true
+  }
+}</code></pre></div>
+
+<h3 id="ch17-cross-region-data" data-toc>17.3 Cross-Region Data</h3>
+<p class="topic-desc">Every multi-region design eventually becomes a question about replicated writes. The answer determines latency, data loss, and how much conflict logic you own.</p>
+
+<h4>Synchronous, asynchronous, and quorum</h4>
+<p>Synchronous replication acknowledges a write only after another region has it, which minimizes RPO at the cost of a round trip. Asynchronous replication acknowledges locally and ships in the background, which is fast but loses the tail on failure. Quorum commits to a majority of replicas, so it survives a minority loss with a latency set by the farthest required replica. Consensus systems such as Raft add a leader and an election, which is correct but makes the leader region the write bottleneck. There is no option that is simultaneously local-latency, zero-loss, and always available; PACELC is the honest framing.</p>
+
+<h4>Resolving writes from two regions</h4>
+<p>Last-write-wins is popular because it is simple, and dangerous because it silently discards one user's write based on a clock that may be skewed. Vector clocks detect concurrency but push resolution into the application. CRDTs resolve certain structures automatically, such as counters, sets, and sequences, at the cost of metadata and restricted semantics. Region ownership, where a tenant's writes always go to one home region, avoids conflicts entirely for that tenant and is usually the most operable answer for business data. Reserve multi-primary writes for data whose conflicts are genuinely mergeable.</p>
+
+<h4>Read paths and staleness</h4>
+<p>Users notice read-your-writes far more than they notice a few seconds of staleness elsewhere. Route a user to the region that has their write, carry a version token, or stick a session to the primary for a short window after a mutation. Monotonic reads prevent time travel within a session, but they require sticky routing or replica selection. Cache invalidation across regions is another replication problem: a TTL that is fine for a catalog is not fine for a bank balance.</p>
+
+<h4>Backups and disaster recovery</h4>
+<p>Replication is not backup. A deleted row replicates in milliseconds, so keep immutable snapshots in a separate region and account, with retention that satisfies both operations and legal requirements. Restore a full copy on a schedule and measure the time; a backup that has never been restored is a rumor. Include encryption keys, schema versions, and configuration in the recovery plan, and decide in advance whether a regional failover is a promotion. Cross-region egress for backups is a real line item, not an afterthought.</p>
+
+<div class="codeWrap"><pre><code>-- Region-owned writes: one home region per tenant, no cross-region conflict
+CREATE TABLE orders (
+  order_id   uuid PRIMARY KEY,
+  tenant_id  uuid NOT NULL,
+  home_region text NOT NULL,
+  status     text NOT NULL,
+  version    bigint NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL
+);
+
+-- The router sends tenant_id to home_region; replicas stay read-only
+UPDATE orders
+SET status = $2, version = version + 1, updated_at = now()
+WHERE order_id = $1 AND version = $3;</code></pre></div>
+
+<h3 id="ch17-geo-routing-failover" data-toc>17.4 Geo-Routing and Failover</h3>
+<p class="topic-desc">Failover is a control-plane operation under stress. DNS is part of the path, not a magic switch, and the hardest part is usually deciding when to fail back.</p>
+
+<h4>DNS is not a load balancer</h4>
+<p>DNS returns an address; it does not see the request, the user, or the health of your application. Resolvers cache answers for the TTL, and many ignore low TTLs, so a change can take minutes or hours to reach everyone. GeoDNS also sees the resolver's location, not the user's, which is wrong for anyone on a public resolver. Negative caching and search-domain fallback add their own delays. Use DNS for coarse regional steering and health-based failover, and use an anycast or global accelerator layer when you need faster, finer control.</p>
+
+<h4>Anycast versus GeoDNS</h4>
+<p>Anycast advertises the same IP from many locations; BGP routes each user to a nearby one. It absorbs DDoS well and fails over when a route is withdrawn, but TCP connections break when the route changes and debugging “which site did I hit?” requires looking at the actual path. GeoDNS maps names to regions and is easier to reason about, but inherits resolver caching. Many global systems combine them: anycast for the edge, GeoDNS for regional origin selection.</p>
+
+<h4>Health checks and failover policy</h4>
+<p>Probe from multiple regions, require a quorum of failures, and damp flapping so a transient timeout does not move traffic. A health check should test the dependency path, not just “is the process listening”: a region that can serve static pages but cannot reach its database is not healthy. Decide whether failover is automatic or requires a human, and enforce a capacity check before shifting traffic. Failing over into a region that cannot absorb the load converts one outage into two.</p>
+
+<h4>Testing and failback</h4>
+<p>Run game days that actually move traffic, with synthetic clients in several geographies and a clock. Measure detection, decision, DNS propagation, and full recovery separately. Failback is often riskier than failover: replication may have diverged, caches are cold, and the old region may be serving stale data. Drain traffic, verify replication, warm caches, and shift a small percentage before the rest. Write the runbook before the incident, and update it after every test.</p>
+
+<div class="codeWrap"><pre><code># Terraform: a failover record pair with health checks
+resource "aws_route53_record" "api_primary" {
+  zone_id        = var.zone_id
+  name           = "api.example.com"
+  type           = "A"
+  set_identifier = "primary"
+  failover_routing_policy {
+    type = "PRIMARY"
+  }
+  alias {
+    name                   = aws_lb.api_us.dns_name
+    zone_id                = aws_lb.api_us.zone_id
+    evaluate_target_health = true
+  }
+}
+
+resource "aws_route53_record" "api_secondary" {
+  zone_id        = var.zone_id
+  name           = "api.example.com"
+  type           = "A"
+  set_identifier = "secondary"
+  failover_routing_policy {
+    type = "SECONDARY"
+  }
+  alias {
+    name                   = aws_lb.api_eu.dns_name
+    zone_id                = aws_lb.api_eu.zone_id
+    evaluate_target_health = true
+  }
+}</code></pre></div>
+
+<h3 id="ch17-residency-compliance" data-toc>17.5 Residency and Compliance</h3>
+<p class="topic-desc">Data residency is a product and engineering constraint, not a paragraph in a contract. If the data can flow to another region through a log, a backup, or a support session, the promise is not kept.</p>
+
+<h4>What residency actually requires</h4>
+<p>Data residency means data is stored in a specified jurisdiction; data sovereignty adds that the operator and legal system of that jurisdiction govern access; localization may require that certain data never leaves at all. GDPR restricts transfers outside the EEA unless an adequacy decision, standard contractual clauses, or another mechanism applies, while other regimes impose explicit localization for categories such as health, financial, or government data. The legal text and the technical flow map must agree. A DPA and SCCs do not override a law that says the data may not leave.</p>
+
+<h4>Region pinning and tenant isolation</h4>
+<p>Make the region a property of the tenant contract, not an inference from the request's IP address. Route each tenant to its home region, store the mapping in a global directory that contains no personal data, and enforce the region at the storage layer with policies rather than application convention. Per-region encryption keys make a misroute visible and limit the damage. Logs, metrics, backups, and third-party processors are all part of the data path and need the same classification and placement rules.</p>
+
+<h4>Keys, access, and deletion</h4>
+<p>Bring-your-own-key and hold-your-own-key models put key custody in the customer's jurisdiction, but they also create an availability dependency: lose the key and the data is gone. Support engineers must use break-glass access with audit trails, not standing production access. Deletion has to propagate to backups, caches, search indexes, and analytics copies within the promised window; legal holds are the exception, and they must be explicit. Test a deletion request end to end, including the copy nobody remembers.</p>
+
+<h4>Evidence and operations</h4>
+<p>Maintain a data map, classification, records of processing, DPIA where required, and a list of subprocessors. Collect technical evidence: access logs, key-use logs, region tags, and deletion receipts. Audit vendors and internal teams against the same policy, and rehearse a data-subject request and a regulator inquiry. Compliance is a continuous operational property; the certificate on the wall is not the control.</p>
+
+<div class="codeWrap"><pre><code># Per-tenant placement policy: region is part of the contract
+tenant: acme
+home_region: eu-central-1
+allowed_regions: [eu-central-1, eu-west-1]
+backup_regions: [eu-central-1]
+support_access: break-glass-only
+retention_days: 30
+pii_fields: [email, phone, billing_address]</code></pre></div>
+
+<h3 id="ch17-edge-computing" data-toc>17.6 Edge Computing</h3>
+<p class="topic-desc">The edge is a latency and offload tool, not a smaller cloud. It is good at decisions that need to be close to the user and bad at anything that needs global state.</p>
+
+<h4>What belongs at the edge</h4>
+<p>Static asset serving, TLS termination, redirects, authentication token validation, A/B assignment, bot mitigation, image transformation, and personalization based on cached or signed data are natural edge workloads. So is request shaping: normalizing headers, enforcing rate limits with a coarse key, and blocking obvious abuse before it reaches origin. What does not belong is a write that must be strongly consistent, a long-running job, a large join, or anything whose failure would require a human to debug in a runtime with limited tooling.</p>
+
+<h4>Execution models and limits</h4>
+<p>CDN functions, edge workers, and regional serverless have different limits on CPU time, memory, request size, and outbound connections. They are not a general-purpose host: you often cannot open a long-lived database connection, so you call an HTTP API or a regional service instead. Cold starts and per-request initialization matter. Pin the runtime version, keep the bundle small, and test with the provider's local emulator because the edge is a different execution environment from your laptop.</p>
+
+<h4>State at the edge</h4>
+<p>Edge KV is usually eventually consistent and replicated; durable objects or regional databases give stronger guarantees for a price. Cache invalidation is the hard problem: a purge may take time to propagate, and personalized data must never be cached under a shared key. Design for idempotent edge writes or push state back to a regional origin. If a decision needs a globally consistent counter, the edge is the wrong place to make it.</p>
+
+<h4>Security and debugging</h4>
+<p>Keep secrets out of the bundle, use short-lived tokens, and treat the edge as an untrusted public entry point. Add request IDs, structured logs, and traces that survive the edge-to-origin hop; without them, “works locally, fails at the edge” is nearly undebuggable. Watch vendor lock-in: the APIs are not portable, and moving later is a rewrite. The edge is worth it when the latency or offload is measurable, not because the diagram looks modern.</p>
+
+<div class="codeWrap"><pre><code>// Cloudflare Worker: cache static assets, tag dynamic responses with the edge location
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) {
+      return env.ASSETS.fetch(request);
+    }
+    const res = await fetch(request);
+    const headers = new Headers(res.headers);
+    headers.set("x-edge-colo", request.cf?.colo ?? "unknown");
+    return new Response(res.body, { status: res.status, headers });
+  }
+};</code></pre></div>
+
+<h3 id="ch17-global-cost" data-toc>17.7 The Cost of Global</h3>
+<p class="topic-desc">Global scale is a cost curve, not a badge. The bill is dominated by data movement, idle standby, and the engineering time to operate both.</p>
+
+<h4>The bill is mostly data movement</h4>
+<p>Egress between regions, cross-availability-zone traffic, NAT gateways, log shipping, and backup copies often cost more than the compute they support. Replication is charged per gigabyte in both directions depending on provider, and a chatty microservice topology can multiply the same payload across many hops. Compress, batch, and cache before you replicate; measure bytes per request and bytes per user, not just dollars per month. A read replica in another region is cheap until every query scans a terabyte.</p>
+
+<h4>Standby is not free</h4>
+<p>A warm standby duplicates databases, clusters, licenses, certificates, and on-call attention. Active-active adds conflict logic and the capacity to absorb another region's traffic; active-passive adds failover automation and a periodic test. Both add observability and security surface. Count the people and the process, not only the infrastructure. For a small product, a single region with tested backups and a clear restore runbook is often the rational choice; for a payment system, the cost of a region loss is measured in trust.</p>
+
+<h4>Designing to a cost envelope</h4>
+<p>Set a unit-cost target, such as cost per thousand requests or per active tenant, and treat it as a non-functional requirement. Tier storage, expire logs, cache aggressively, and use regional pricing when the workload allows. Commitments and savings plans help only after the architecture is stable. The most effective lever is usually removing a hop or a copy, not negotiating a discount. Do not optimize availability to zero: the cheapest global system is the one that never fails over because it never has a second region.</p>
+
+<h4>Measuring unit cost</h4>
+<p>Tag resources by service, tenant, and region, and attribute shared costs deliberately. Build a dashboard that shows cost per request alongside latency and error rate; a p99 improvement that triples the bill is a product decision, not a pure win. Forecast the next order of magnitude before it arrives, and revisit the topology when traffic shifts. The goal is not the lowest bill; it is knowing what each nine of availability and each millisecond actually costs.</p>
+
+<div class="codeWrap"><pre><code># Python: a first-order cross-region egress model
+def monthly_egress_cost(gb, price_per_gb=0.09):
+    return gb * price_per_gb
+
+# 20 TB replicated with 1.5x churn, priced per GB
+print(round(monthly_egress_cost(20_000 * 1.5), 2), "USD/month")</code></pre></div>
+</section>

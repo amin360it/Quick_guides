@@ -1,0 +1,1054 @@
+<section class="chapter">
+<h2 id="ch12-security" data-toc>12 &middot; Day 12: Security Fundamentals</h2>
+<p class="topic-desc">Security is not a layer you add at the edge; it is a set of invariants that every hop, queue and human process must preserve. This chapter builds a practitioner's model: what you are defending, who you are defending it from, and which controls actually change the outcome in a distributed system.</p>
+
+<h3 id="ch12-threat-modelling" data-toc>12.1 Threat Modelling</h3>
+<p class="topic-desc">A threat model is a short, honest document saying what you protect, from whom, across which boundaries, and what you deliberately decided not to fix. Its value is in the decisions it forces, not the diagram it produces.</p>
+
+<h4>Start from assets and adversaries, not from technology</h4>
+<p>The first useful question is not "what could an attacker do to this service?" but "what would they want, and what can they reach?" List the assets concretely: the payment ledger, session tokens, signing keys, the personal data sitting in backups, the ability to send messages as someone else. Then name the adversary for each: an unauthenticated stranger, a legitimate tenant of another organisation, a compromised third-party dependency, a malicious insider, a state actor. A model that assumes one generic "attacker" collapses very different capabilities into the same sentence and produces controls that fit none of them.</p>
+<p>Next, draw the trust boundaries. The browser-to-edge hop, the edge-to-service hop, the service-to-database hop, the service-to-payment-provider hop, production-to-backup. Every boundary is a place where a claim made on one side stops being evidence on the other: the <code>X-Forwarded-For</code> header, the tenant id inside a token, the assumption that traffic on the "internal" network is friendly. Most real breaches are a boundary crossed with stale trust carried over it, not a cryptographic break.</p>
+
+<h4>STRIDE is a checklist, not a methodology</h4>
+<p>STRIDE names six failure families per element of the data-flow diagram: Spoofing, Tampering, Repudiation, Information disclosure, Denial of service, and Elevation of privilege. Its virtue is coverage. Applied to one webhook endpoint it forces you to notice that "security" is six different problems: anyone who knows the URL can post (spoofing); TLS protects the bytes in transit but says nothing about who sent them (tampering); nothing records what was accepted (repudiation); the error body echoes the merchant key (information disclosure); the endpoint is unauthenticated and does expensive work (denial of service); and the handler connects to the database as an admin because it was convenient (elevation).</p>
+<p>What STRIDE does not do is rank. It will happily hand you forty threats of wildly different plausibility, and a team that treats all forty equally will fix none of them. It is a prompt list for the "what could go wrong" step, not the "what should we do" step.</p>
+
+<h4>Rank by risk, and record what you chose not to fix</h4>
+<p>Score each threat as likelihood times impact, then score the <em>residual</em> risk after the mitigation you actually plan to ship. Four treatments are legitimate: mitigate, accept, transfer (insurance, or letting the payment provider own card data), and avoid (do not store the field at all). The one thing that is not legitimate is leaving the decision implicit. An accepted risk with a named owner and an expiry date is an engineering decision; an unrecorded one is an accident waiting for an incident review.</p>
+<p>Re-open the model when the architecture changes: a new third party, a new data class, a new region, a new internal caller. A threat model that never changes a backlog is documentation, not engineering.</p>
+
+<div class="codeWrap"><pre><code># threat-model.yaml - one entry per credible path, reviewed on every architecture change
+version: 3
+system: payments-api
+trust_boundaries:
+  - internet to edge       # untrusted input crosses here
+  - edge to payments-api   # mTLS, but headers are still attacker-controlled
+  - payments-api to ledger-db
+threats:
+  - id: T-014
+    stride: Spoofing
+    asset: payment webhook
+    entry: POST /webhooks/psp
+    adversary: external, knows the URL
+    risk: {likelihood: 4, impact: 5}
+    mitigation:
+      - verify an HMAC over the raw body with the provider's secret
+      - reject timestamps older than five minutes
+      - dedupe on the provider's event id
+    residual_risk: 4      # replay inside the window is still possible</code></pre></div>
+
+<div class="codeWrap"><pre><code># rank_threats.py - fail the pull request when a high risk lands without a mitigation
+import sys
+import yaml
+
+THRESHOLD = 12
+model = yaml.safe_load(open("threat-model.yaml", encoding="utf-8"))
+unmitigated = []
+for threat in model["threats"]:
+    score = threat["risk"]["likelihood"] * threat["risk"]["impact"]
+    residual = threat.get("residual_risk", score)
+    if residual >= THRESHOLD and not threat.get("mitigation"):
+        unmitigated.append((threat["id"], residual))
+if unmitigated:
+    sys.exit(f"unmitigated high risks: {unmitigated}")
+print(len(model["threats"]), "threats reviewed; every high risk has a mitigation")</code></pre></div>
+
+<h3 id="ch12-auth-sessions" data-toc>12.2 Authentication and Sessions</h3>
+<p class="topic-desc">Authentication answers "who is this", and a session is how you keep that answer without asking again on every request. Both halves fail in boring, well-known ways, and most of them are about state rather than cryptography.</p>
+
+<h4>Passwords: length, hashing and breach data</h4>
+<p>Composition rules ("one uppercase, one symbol") are security theatre: they push people toward predictable patterns and are no longer recommended by modern guidance. What works is a minimum length, a check against breached-password corpora, and no forced rotation. The server side matters just as much: store an Argon2id hash with a per-password salt (the library does that for you), keep the parameters in the hash string so you can upgrade them later, and compare in constant time. Argon2id is memory-hard, which is exactly why it beats a fast hash against GPUs, but that memory is also a denial-of-service lever: cap concurrency, not just the parameter size.</p>
+<p>Never log the password, the hash, or the request body of a login endpoint. Do rate-limit per account and per IP, and return the same error for "no such user" and "wrong password" so the endpoint does not double as an account enumeration oracle.</p>
+
+<h4>Sessions: server-side state versus signed cookies</h4>
+<p>A session cookie should be an opaque, high-entropy token; the server looks it up and can therefore revoke it instantly. Store only a hash of the token in the database, so a leaked backup does not hand out live sessions. Set <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code> (or <code>Strict</code> where the UX allows), and use the <code>__Host-</code> prefix, which forbids a <code>Domain</code> attribute and forces path <code>/</code> and HTTPS. A signed cookie or JWT trades revocability for statelessness: great for a 15-minute access token, wrong for the thing that represents a month-long login.</p>
+<p>Two details are routinely missed. Regenerate the session id at login to kill session fixation, and rotate or revoke on privilege change (password reset, MFA enrolment, role change). Sliding expiry should be cheap: refresh the timestamp at most once per minute, not on every request, or the session table becomes a write hotspot.</p>
+
+<h4>Revocation is the hard part</h4>
+<p>The moment you hand out a self-contained token, revocation becomes a distributed-systems problem: a denylist that every verifier must consult, or short expiry plus refresh, or token versioning per user. Choose deliberately. "Log out all devices" is a product requirement that a 24-hour JWT quietly breaks. Keep an allowlist for refresh tokens, store their jti, and treat theft as a rotation event: refresh-token reuse detection (a token presented twice means it leaked) is one of the few controls that catches real attacks.</p>
+
+<div class="codeWrap"><pre><code># auth.py - Argon2id at the OWASP floor (19 MiB, t=2, p=1); raise memory if you can
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+
+ph = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+
+def register(password: str) -> str:
+    return ph.hash(password)          # includes salt and parameters
+
+def login(stored: str, password: str) -> tuple[bool, str | None]:
+    try:
+        ph.verify(stored, password)
+    except VerifyMismatchError:
+        return False, None
+    if ph.check_needs_rehash(stored):
+        return True, ph.hash(password)  # caller persists the upgraded hash
+    return True, None</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- sessions: opaque token, hashed at rest, revocable by a single UPDATE
+CREATE TABLE sessions (
+  token_hash   bytea PRIMARY KEY,        -- SHA-256 of a 256-bit random token
+  user_id      bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,
+  revoked_at   timestamptz
+);
+CREATE INDEX ON sessions (user_id) WHERE revoked_at IS NULL;
+
+UPDATE sessions
+SET last_seen_at = now(), expires_at = now() + interval '30 days'
+WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now();</code></pre></div>
+
+<h3 id="ch12-oauth-oidc-jwt" data-toc>12.3 OAuth 2.0, OIDC and JWT</h3>
+<p class="topic-desc">OAuth delegates authorization; OIDC adds authentication on top. The specifications are old enough to be stable and subtle enough that most integrations still get one detail wrong, usually validation.</p>
+
+<h4>The flows that survive</h4>
+<p>For a browser or mobile app, authorization code with PKCE is the only flow you should use. The implicit grant leaks tokens in URLs, and the resource-owner password grant teaches users to hand their password to the client; both are gone from the current best practice. PKCE binds the code to the client that started the flow, which closes the interception window for public clients that cannot keep a secret. Machine-to-machine calls use client credentials, and devices without a browser use the device-code flow. Everything else is a special case documented by the security best current practice, not a menu to pick from.</p>
+<p>The redirect URI must be matched exactly, no wildcards. The <code>state</code> parameter is CSRF protection for the callback; the <code>nonce</code> is replay protection for the ID token. Skipping either because "it works in the happy path" is how login CSRF gets shipped.</p>
+
+<h4>Access tokens are for APIs; ID tokens are for clients</h4>
+<p>An access token is an opaque or structured credential the resource server accepts; an ID token is a signed statement about the user meant for the client that performed the login. Using an ID token as an API credential is a classic mistake: its audience is the client, not the API, and its claims are chosen for display, not authorization. Conversely, never build a UI from the claims of an access token you have not verified.</p>
+<p>Token lifetimes should be boring: short access tokens (5-15 minutes), a rotating refresh token bound to the client, and sender-constrained tokens (DPoP or mTLS-bound) where the threat model includes stolen bearer tokens. High-value APIs increasingly follow the FAPI 2.0 profile, which is essentially "PKCE, no implicit, sender-constrained, strict algorithms".</p>
+
+<h4>JWT validation: the checklist attackers rely on you skipping</h4>
+<p>Verify the signature with a key set fetched from the issuer, then check <code>iss</code>, <code>aud</code>, <code>exp</code>, <code>nbf</code> and <code>iat</code> with a small clock tolerance. Pin the accepted algorithms on the verifier side; never let the token header choose <code>none</code> or a symmetric algorithm when you expect an asymmetric one. Treat <code>kid</code> as a lookup hint into your JWKS cache, never as a file path or URL you fetch blindly. Cache the key set but respect rotation, and fail closed when the issuer is unreachable rather than accepting stale keys forever.</p>
+<p>Finally: JWT is a format, not a session store. A token that cannot be revoked until it expires is a design decision you should write down, not a default you discover during an incident.</p>
+
+<div class="codeWrap"><pre><code>POST /token HTTP/1.1
+Host: auth.example.com
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=authorization_code&amp;code=AUTH_CODE&amp;redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb&amp;client_id=web-app&amp;code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk</code></pre></div>
+
+<div class="codeWrap"><pre><code>// verify.ts - pin the algorithm, check iss/aud, cache JWKS but honour rotation
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const jwks = createRemoteJWKSet(new URL("https://auth.example.com/.well-known/jwks.json"));
+
+export async function verifyAccessToken(token: string) {
+  const { payload } = await jwtVerify(token, jwks, {
+    issuer: "https://auth.example.com/",
+    audience: "payments-api",
+    algorithms: ["RS256", "ES256"],  // never trust the header's alg
+    clockTolerance: "30s",           // small, not minutes
+    maxTokenAge: "15m",
+  });
+  const scopes = String(payload.scope ?? "").split(" ");
+  if (!scopes.includes("payments:write")) {
+    throw new Error("insufficient_scope");
+  }
+  return payload;
+}</code></pre></div>
+
+<h3 id="ch12-encryption-keys" data-toc>12.4 Encryption and Key Management</h3>
+<p class="topic-desc">Encryption is the easy half; keys are the hard half. A design is only as strong as its key hierarchy, its rotation story and the honesty about what encryption does not protect.</p>
+
+<h4>Three states: in transit, at rest, in use</h4>
+<p>In transit means TLS 1.3 between every hop, including service-to-service and service-to-database, not just browser-to-edge. As of 2026 the default key exchange in major browsers is hybrid (classical X25519 combined with ML-KEM), so a recorded session is not decryptable by a future quantum computer; your internal hops should follow the same library defaults. At rest means the storage layer, the backup and the object store. In use means the data while a process is handling it: memory, core dumps, swap, logs, and the third-party library that serialises it.</p>
+<p>Be honest about what each buys. Disk encryption defends against stolen media and improperly decommissioned disks; it does nothing against SQL injection or a stolen credential. Field-level encryption defends against a database leak and against the DBA reading the column; it breaks indexing and range queries unless you design around it (blind indexes, deterministic columns for lookups only).</p>
+
+<h4>Envelope encryption and the key hierarchy</h4>
+<p>Do not encrypt bulk data directly with a KMS key: KMS calls are network calls with quotas, and they are the wrong granularity. Instead, generate a data encryption key (DEK) per object or tenant, encrypt with it locally (AES-256-GCM or XChaCha20-Poly1305), and ask the KMS to wrap the DEK with a key encryption key (KEK) that never leaves the service. Store the wrapped DEK beside the ciphertext. Rotation then means re-wrapping DEKs, not re-encrypting terabytes; deleting a tenant's KEK is crypto-shredding, which is the only deletion that reaches backups.</p>
+<p>Bind context with associated data (tenant id, object id, version) so a ciphertext moved to another row fails to decrypt. Use a fresh random 96-bit nonce per encryption and never reuse a nonce under the same key: GCM nonce reuse leaks the XOR of plaintexts and, worse, lets an attacker forge messages. Put a version byte at the front of every envelope so the format can evolve.</p>
+
+<h4>Rotation, KMS and the limits</h4>
+<p>Keys have a lifecycle: generate, activate, rotate, retire, destroy. Rotate on a schedule and on suspicion, keep old versions available for decryption until data is re-encrypted, and audit every decrypt call. KMS access policies are part of the security boundary: a principal that can call <code>Decrypt</code> has the data, whatever the database grants say. Watch for throttling during rotation and avoid single-region KMS dependencies in a multi-region system, or make the failover mode explicit.</p>
+<p>Encryption does not solve access control, injection, or a compromised application server that can call the KMS. It changes the blast radius of a lost disk, a leaked backup, or an over-broad database grant. That is a lot, but it is not everything.</p>
+
+<div class="codeWrap"><pre><code># envelope.py - a data key per object, wrapped by a KMS key that never leaves it
+import os
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+VERSION = 1
+
+def seal(plaintext: bytes, kms, tenant: bytes) -> bytes:
+    dek = AESGCM.generate_key(bit_length=256)
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(dek).encrypt(nonce, plaintext, b"tenant=" + tenant)
+    wrapped = kms.wrap(dek)                      # KEK stays inside the KMS
+    return bytes([VERSION]) + wrapped + nonce + ciphertext
+
+def open_envelope(blob: bytes, kms, tenant: bytes) -> bytes:
+    if blob[0] != VERSION:
+        raise ValueError(f"unknown envelope version {blob[0]}")
+    wrapped, nonce, ciphertext = blob[1:65], blob[65:77], blob[77:]
+    dek = kms.unwrap(wrapped)
+    return AESGCM(dek).decrypt(nonce, ciphertext, b"tenant=" + tenant)</code></pre></div>
+
+<div class="codeWrap"><pre><code># what does the server actually negotiate? Do not trust the documentation.
+echo | openssl s_client -connect api.example.com:443 -tls1_3 \
+  -servername api.example.com 2>/dev/null | openssl x509 -noout -issuer -dates</code></pre></div>
+
+<h3 id="ch12-owasp-top10" data-toc>12.5 The OWASP Top 10 in Distributed Systems</h3>
+<p class="topic-desc">The OWASP Top 10 is a list of failure families, not a compliance checkbox. In a distributed system the interesting versions of each family happen between services, in the control plane and in the supply chain, not only in the browser-facing app.</p>
+
+<h4>Broken access control is first for a reason</h4>
+<p>In a monolith, access control is one middleware and one database. In a distributed system it is every service that accepts a call, and the classic failure is object-level: the service checks that you are authenticated, then fetches <code>/invoices/123</code> without checking that invoice 123 belongs to <em>you</em>. Internal services make it worse, because they often assume the gateway already authorised the request. It did, for the route, not for the object.</p>
+<p>Enforce authorisation at the data owner, closest to the row, with the caller's identity intact. Carry a user identity and a tenant identity end to end, never a single "service" credential that can read everything. Test it with two tenants and a script that swaps ids; that catches more than a review ever will.</p>
+
+<h4>Injection has not gone away, it has moved</h4>
+<p>SQL injection is still common, but the modern variants are SSRF, template injection, deserialization gadgets and NoSQL operator injection. SSRF deserves particular attention in cloud systems: an endpoint that fetches a user-supplied URL can reach the instance metadata service and steal the workload's credentials. Blocking by string ("deny localhost") fails to DNS rebinding; resolve the name, check the address against a policy, and connect to the address you checked (or route through an egress proxy that enforces it).</p>
+<p>Deserialization is the other one to ban by policy: never unpickle untrusted data, never accept a Java serialized object at a boundary, and use safe YAML loaders. Parameterised queries and allowlists are old advice because they remain correct.</p>
+
+<h4>Misconfiguration, supply chain and the control plane</h4>
+<p>A distributed system has a large control plane: IAM policies, Kubernetes admission, CI/CD credentials, Helm values, Terraform state. Misconfiguration there is worse than a bug in one service, because it is shared by all of them. Default-deny network policies, least-privilege workload identity, signed build artifacts and provenance attestations, and a real inventory of dependencies are the controls that matter. Logging failures belong here too: if you cannot tell who called what, an incident becomes archaeology.</p>
+<p>Treat the Top 10 as a review prompt for every boundary you draw, not as a one-time scan. The categories age slowly; the examples change every year.</p>
+
+<div class="codeWrap"><pre><code># never do this: the f-string is the vulnerability
+cur.execute(f"SELECT * FROM invoices WHERE tenant_id = {tenant_id} AND id = '{invoice_id}'")
+
+# do this: the driver sends values separately from the statement
+cur.execute(
+    "SELECT * FROM invoices WHERE tenant_id = %s AND id = %s",
+    (tenant_id, invoice_id),
+)</code></pre></div>
+
+<div class="codeWrap"><pre><code># ssrf.py - resolve first, check every address, and connect to what you checked
+import ipaddress
+import socket
+from urllib.parse import urlparse
+
+BLOCKED = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+    "169.254.0.0/16", "::1/128", "fc00::/7",
+)]
+
+def safe_target(url: str) -> tuple[str, int]:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("unsupported scheme")
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    for *_, sockaddr in infos:
+        ip = ipaddress.ip_address(sockaddr[0])
+        if any(ip in net for net in BLOCKED) or ip.is_loopback or ip.is_link_local:
+            raise ValueError(f"blocked address {ip}")
+    return host, port   # caller must connect to the resolved IP, not re-resolve</code></pre></div>
+
+<h3 id="ch12-secrets" data-toc>12.6 Secrets Management</h3>
+<p class="topic-desc">A secret is a credential whose disclosure is an incident. Most leaks are not exotic: they are environment variables in a crash dump, a token baked into an image, or a key committed to a repository that lives forever.</p>
+
+<h4>The anti-patterns: environment variables, images, and git</h4>
+<p>Environment variables are visible in <code>/proc/PID/environ</code> to anyone who can run a process as that user, inherited by children, captured by crash handlers and often dumped by error reporting. They are better than a hard-coded string, but they are not a vault. Container images are immutable by design, so a secret baked into one is permanent until every registry and cache copy is purged. Git is worse: once pushed, a secret is in every clone, and rotation is the only real fix. A <code>.gitignore</code> is a hope, not a control; pre-commit secret scanning and server-side push protection are controls.</p>
+<p>Kubernetes <code>Secret</code> objects are base64-encoded, not encrypted, and are readable by anything with RBAC access to the namespace. That is fine as a delivery mechanism if the values come from a real secret store and the RBAC is tight, and wrong if the manifest is the source of truth.</p>
+
+<h4>Short-lived and dynamic beats long-lived and rotated</h4>
+<p>The best secret is one that expires before an attacker can use it. Workload identity (SPIFFE, cloud instance identity, Kubernetes service account tokens projected by the platform) lets a service authenticate without storing a secret at all, and a secrets manager can then mint a database credential valid for an hour. Dynamic credentials mean there is nothing durable in the environment to leak, and revocation is trivial. Static secrets remain for third-party APIs that do not support federation; keep them few, and scope them narrowly.</p>
+<p>Rotation must be designed for zero downtime: create a second credential, roll consumers, then revoke the first. Anything that requires a restart to pick up a new value is a rotation you will postpone during an incident.</p>
+
+<h4>Break-glass and the audit trail</h4>
+<p>Humans need access too, and the worst pattern is a shared admin token in a wiki. Use short-lived SSO-backed access, just-in-time elevation with an approval trail, and a documented break-glass path for when the identity provider is down. Log every read of a secret, alert on unusual principals, and make sure the audit log does not itself contain the value. Seal the backup: a secrets store whose recovery is untested is one outage away from losing every credential at once.</p>
+
+<div class="codeWrap"><pre><code># short-lived database credentials: nothing durable to leak
+export VAULT_ADDR="https://vault.internal.example.com"
+vault login -method=oidc role=payments-api
+vault read -format=json database/creds/payments-rw |
+  jq -r '.data | "postgresql://\(.username):\(.password)@db.internal:5432/payments"'</code></pre></div>
+
+<div class="codeWrap"><pre><code>apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: payments-vault
+spec:
+  provider: vault
+  parameters:
+    vaultAddress: "https://vault.internal.example.com"
+    roleName: payments-api
+    objects: |
+      - objectName: "db-password"
+        secretPath: "database/creds/payments-rw"
+        secretKey: "password"</code></pre></div>
+
+<h3 id="ch12-rate-limiting" data-toc>12.7 Rate Limiting and Abuse Prevention</h3>
+<p class="topic-desc">Rate limiting protects capacity; abuse prevention protects the business. They share counters but answer different questions, and conflating them produces limits that block legitimate users while letting the actual attack through.</p>
+
+<h4>Algorithms and their failure modes</h4>
+<p>Fixed windows are one counter per key per minute. They are cheap and they allow a double burst at the boundary: 100 requests at 59.9s and 100 more at 60.1s. Sliding logs are exact but store one timestamp per request, which is expensive at scale. Sliding-window counters approximate by weighting the previous window and are usually the right default. Token buckets allow a burst up to a capacity and then a steady rate; they match how humans actually behave and are what most APIs mean by "100 requests per second". GCRA (the generic cell rate algorithm) is the leaky-bucket equivalent with a single stored timestamp per key, which makes it both cheap and race-free compared with read-modify-write counters.</p>
+<p>Whatever you choose, the operation must be atomic across instances. In-process counters multiply your limit by the number of replicas; Redis with a Lua script, or a dedicated rate-limit service, is the usual answer. Hot keys need sharding or local pre-aggregation, and a limiter that fails closed on a Redis outage turns a cache problem into a total outage. Decide the failure mode explicitly.</p>
+
+<h4>Where to enforce, and against which identity</h4>
+<p>Limits at the edge (per IP) stop crude floods but are wrong as the only layer: carrier-grade NAT puts thousands of users behind one address, and botnets have thousands. At the gateway, limit per API key or per authenticated subject, with a cheaper unauthenticated bucket. In the service, limit per tenant and per operation, because a read and a report generation cost very different amounts. The identity you limit on should match what you are protecting: capacity (per caller), fairness (per tenant), or the business (per account, per device).</p>
+<p>Return <code>429</code> with <code>Retry-After</code> and the emerging <code>RateLimit-*</code> fields, so clients can back off instead of retrying blindly. Limits without a client contract produce retry storms.</p>
+
+<h4>Abuse is not just volume</h4>
+<p>Credential stuffing is many small attempts across many accounts: per-IP limits miss it, so you need breached-password checks, device fingerprints, per-account counters and a fast path for "this login is impossible". Scraping is sequential, low-volume and patient; rate limits barely touch it, while object-level authorisation and unpredictable ids do. Enumeration is a timing problem: a 404 that takes 5 ms and a 200 that takes 200 ms is an oracle whatever the status codes say. Payment fraud is a model, not a limit, and the control is step-up authentication rather than a counter.</p>
+<p>CAPTCHAs are a last resort, not a first line: they shift cost to users, are defeated by farms, and should only appear when risk signals agree. Prefer invisible controls: velocity, reputation, proof-of-work challenges behind the scenes, and short-lived tokens.</p>
+
+<div class="codeWrap"><pre><code># token_bucket.py - correct per instance; distributed limits need an atomic store
+import time
+
+class TokenBucket:
+    def __init__(self, rate: float, burst: int):
+        self.rate = rate
+        self.capacity = float(burst)
+        self.tokens = float(burst)
+        self.updated = time.monotonic()
+
+    def allow(self, cost: float = 1.0) -> bool:
+        now = time.monotonic()
+        self.tokens = min(self.capacity, self.tokens + (now - self.updated) * self.rate)
+        self.updated = now
+        if self.tokens >= cost:
+            self.tokens -= cost
+            return True
+        return False</code></pre></div>
+
+<div class="codeWrap"><pre><code>HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+RateLimit-Limit: 100
+RateLimit-Remaining: 0
+RateLimit-Reset: 30
+Content-Type: application/problem+json
+
+{"type":"https://errors.example.com/rate-limited","title":"Too many requests","status":429}</code></pre></div>
+
+<h3 id="ch12-zero-trust-mtls" data-toc>12.8 Zero Trust and mTLS</h3>
+<p class="topic-desc">Zero trust is a statement about where trust comes from: not from the network you are on, but from an identity you can verify on every request. mTLS is the mechanism that makes workload identity real between services.</p>
+
+<h4>What zero trust actually changes</h4>
+<p>The perimeter model says "inside the VPC is safe, outside is not". That assumption dies with one phished credential, one compromised dependency, or one over-broad VPN. The zero-trust model (NIST SP 800-207 describes it well) says every request is authenticated and authorised on its own merits, using the strongest signal available, and that access is granted per resource with least privilege. Network segmentation is still useful, but it becomes defence in depth rather than the boundary itself.</p>
+<p>Practically: workloads get identities, humans get SSO plus phishing-resistant MFA, services authorise each call, and policy is explicit rather than implied by topology. The migration is incremental; you do not need to remove your VPN on day one.</p>
+
+<h4>mTLS with SPIFFE: workload identity and rotation</h4>
+<p>In mutual TLS both ends present a certificate. The interesting question is what the certificate asserts. SPIFFE answers it with a URI identity such as <code>spiffe://prod.example.com/ns/payments/sa/ledger</code>, issued by a trust domain's control plane (SPIRE is the common implementation) as a short-lived X.509 SVID. Short lifetime (an hour, often less) plus automatic rotation is what makes mTLS operationally viable: no long-lived shared secrets, no "certificate expiring in 3 days" incident, and revocation that is mostly just expiry.</p>
+<p>Two rules prevent the common self-inflicted wounds. First, never accept an identity header from the network: if a proxy terminates mTLS, it must strip any incoming <code>X-Forwarded-Client-Cert</code> and set its own. Second, do not put mTLS at the edge and plaintext behind it; the whole point is that the callee can verify the caller.</p>
+
+<h4>Authorisation between services</h4>
+<p>Authentication says who called; authorisation says what they may do. Encode it as policy, not as code scattered across services: an allowlist per service per method, evaluated at the callee. Kubernetes network policies restrict who can connect at all; an authorization layer (Istio's <code>AuthorizationPolicy</code>, OPA, or an in-process policy library) decides whether the call is allowed. Keep policies small and test them, including the negative cases, because an allow rule with a typo is indistinguishable from a working one until someone exploits it.</p>
+<p>Least privilege for workloads means separate service accounts per function, not one per deployment, and short-lived tokens with an audience. A caller identity is only useful if the callee checks it against the resource being touched; otherwise you have built an expensive way to say "someone internal called".</p>
+
+<div class="codeWrap"><pre><code>apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: payments
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: ledger-read
+  namespace: payments
+spec:
+  selector:
+    matchLabels:
+      app: ledger
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["spiffe://prod.example.com/ns/payments/sa/reporting"]
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/v1/ledger/*"]</code></pre></div>
+
+<div class="codeWrap"><pre><code># what identity does this workload actually present?
+openssl s_client -connect ledger.payments.svc:8443 \
+  -cert /run/spire/svid.pem -key /run/spire/svid-key.pem \
+  -CAfile /run/spire/bundle.pem -brief</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch13-reliability" data-toc>13 &middot; Day 13: Reliability and Fault Tolerance</h2>
+<p class="topic-desc">Reliability is not the absence of failure; it is the ability to keep serving while parts are failing. This chapter is about designing for the failures that will happen, bounding their damage, and proving with experiments that the design actually degrades the way you believe it does.</p>
+
+<h3 id="ch13-failure-modes" data-toc>13.1 Failure Modes and Domains</h3>
+<p class="topic-desc">"It failed" is not a diagnosis. Naming the failure mode changes what you can detect, what you can tolerate, and what you can only survive.</p>
+
+<h4>A taxonomy that improves your questions</h4>
+<p>A <strong>crash-stop</strong> failure is the easy one: the process is gone and everyone notices. <strong>Crash-recovery</strong> adds restarts, so the node may come back with stale state. An <strong>omission</strong> failure drops messages or steps silently. A <strong>timing</strong> failure is late but correct, and it is the most common in practice: a 2-second response that should take 20 ms is indistinguishable from a hang unless you measure. A <strong>byzantine</strong> failure is arbitrary behaviour, including lying; you rarely design for it outside blockchain or adversarial multi-tenant settings, and saying so explicitly is part of a good design.</p>
+<p>Then there is the gray failure: the system is up by every health check and degraded for the users. A node whose disk is slow, a service that can reach its database but not its cache, a load balancer that sees 200s on the health endpoint while 30% of real requests time out. Gray failures are dangerous because the control plane's view and the data plane's experience disagree. Health checks should measure what users do (a synthetic transaction), not whether the process is alive, and you need differential signals: what the caller sees versus what the callee thinks.</p>
+
+<h4>Failure domains and blast radius</h4>
+<p>A failure domain is the set of components that fail together. Process, host, rack, availability zone, region, a shared database, a shared DNS name, a shared deployment pipeline. Redundancy only helps when the replicas are in different domains, and the domain that matters is the one the failure actually respects: two pods on the same node are not redundant against a node failure, and two regions configured by the same broken Terraform module are not redundant against a bad rollout.</p>
+<p>Design for a bounded blast radius: cells or shards so that one bad tenant, one hot key or one poisoned message cannot take everything down. The question to ask of every component is "if this fails completely, how much of the product is gone, and for how long?" If the answer is "all of it until someone fixes it", you have a single point of failure whether or not it is replicated.</p>
+
+<h4>Cascading failure and the metastable state</h4>
+<p>Failures propagate through shared resources: thread pools, connection pools, queues, retries, locks. A slow dependency ties up callers, callers retry, the retries add load, latency rises, more timeouts fire, and the system settles into a state that is worse than the original fault. A <strong>metastable</strong> failure is one that persists after the trigger is gone: the queue is still backed up, the retry storm is self-sustaining, the cache is cold and the database cannot absorb the misses. Recovery usually requires shedding load or restarting a tier, not "waiting for it to catch up".</p>
+<p>Design to break the loop: bounded queues, timeouts shorter than the propagation path, retry budgets, circuit breakers, and load shedding that protects the core. The most important knob is often the one nobody wants to turn: reject work early rather than accept it and fail slowly.</p>
+
+<div class="codeWrap"><pre><code># retry_storm.py - how a "small" retry policy turns a slowdown into an overload
+base_rps = 20_000         # client requests per second
+capacity = 25_000         # dependency capacity at the target p99
+retries_left = 2          # the application retries twice on timeout
+
+def success_prob(load: float) -> float:
+    if capacity >= load:
+        return 1.0
+    return max(0.05, capacity / load)   # crude, but keeps the feedback loop honest
+
+load = base_rps
+for round_ in range(6):
+    ok = success_prob(load)
+    print(f"round {round_}: offered={load:,.0f} rps success={ok:.0%}")
+    load = base_rps + load * (1 - ok) * retries_left</code></pre></div>
+
+<h3 id="ch13-redundancy" data-toc>13.2 Redundancy and Replication</h3>
+<p class="topic-desc">Replication is how state survives a machine; redundancy is how a service survives one. Both are only as good as the independence of the copies and the honesty of the failover.</p>
+
+<h4>Independence is the assumption, correlation is the reality</h4>
+<p>Two replicas give you roughly <code>1 - (1 - p)^2</code> availability only if their failures are independent. In real systems they share a power feed, a network, a deployment, a database, a certificate, a config push. Correlated failure is why "we have three replicas" and "we had an outage" coexist in the same sentence. Enumerate the shared dependencies of a replica set and decide which ones you can break: different zones, staggered deploys, separate credentials, a dependency that is itself replicated.</p>
+<p>Availability of a chain multiplies: three services at 99.9% each give 99.7% if every request needs all three. Redundancy in parallel helps only when the failover path is real and tested; a standby that has never taken traffic is a hypothesis, not a spare.</p>
+
+<h4>Active-passive, active-active and quorum</h4>
+<p>Active-passive is simplest to reason about: one writer, a standby, a failover decision. It can achieve an RPO of zero with synchronous replication, at the cost of latency and of availability when the standby is unreachable (unless you relax to async, which reopens the data-loss window). Active-active spreads load and reduces failover time, but now you need conflict resolution or a partition-aware data model: last-write-wins silently loses data, and "the other region will merge it" is not a merge strategy.</p>
+<p>For anything with a leader, quorum is the mechanism: a majority of nodes must agree, so a partitioned minority stops writing instead of forking the data. Three nodes tolerate one failure; five tolerate two. Quorum systems trade availability for safety during partitions, which is the correct trade for a ledger and often the wrong one for a presence indicator.</p>
+
+<h4>Replication lag, failover and the data-loss window</h4>
+<p>Asynchronous replication has a lag that is invisible until the primary dies, at which point every committed transaction in the lag window is gone. Measure the lag in bytes and seconds, alert on it, and write the RPO down. Synchronous replication closes the window for committed writes but couples your write availability to the standby; PostgreSQL's <code>synchronous_commit</code> levels (<code>remote_write</code>, <code>on</code>, <code>remote_apply</code>) are exactly this trade expressed as configuration.</p>
+<p>Failover needs fencing, or you get split brain: the old primary must be prevented from accepting writes before the new one is promoted. A lease plus a witness, or STONITH, is not paranoia; it is the difference between a failover and a fork. And the failover must be exercised, because the failure is in the script nobody runs.</p>
+
+<div class="codeWrap"><pre><code># patroni.yml - quorum commit, but strict mode means writes block with no sync replica
+scope: payments-pg
+name: pg-1
+restapi:
+  listen: 0.0.0.0:8008
+bootstrap:
+  dcs:
+    synchronous_mode: true
+    synchronous_mode_strict: true
+    synchronous_node_count: 1
+    postgresql:
+      parameters:
+        synchronous_commit: "on"
+        max_wal_senders: 10</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- on the primary: how far behind is each replica, in bytes and in time?
+SELECT client_addr,
+       state,
+       sent_lsn,
+       replay_lsn,
+       pg_wal_lsn_diff(sent_lsn, replay_lsn) AS replay_lag_bytes,
+       replay_lag
+FROM pg_stat_replication
+ORDER BY replay_lag DESC;</code></pre></div>
+
+<h3 id="ch13-timeouts-retries" data-toc>13.3 Timeouts, Retries and Jitter</h3>
+<p class="topic-desc">Timeouts and retries are the two settings most likely to turn a small incident into a large one. Both need a budget and a reason, not a default.</p>
+
+<h4>Derive the timeout from the budget</h4>
+<p>Start with the user-visible deadline (say 800 ms for a search page), subtract the work you must do at each hop, and give each dependency a timeout smaller than the remaining budget. Propagate the deadline so a downstream service does not spend 2 seconds on a request whose caller gave up at 200 ms. This is what gRPC deadlines and context cancellation do; in HTTP you pass an <code>X-Request-Deadline</code> or rely on the gateway to set one. Timeouts longer than the caller's patience are pure waste; timeouts much shorter than the dependency's normal p99 create false failures.
+
+Choose the number from the latency distribution, not the average: a timeout at p99.9 of the dependency's healthy latency is a reasonable starting point, and then you decide whether the remaining 0.1% should fail or wait. Connect timeouts, read timeouts and total timeouts are different things; a connection that hangs is not the same as a response that is slow. And a timeout without cancellation leaks work: the server keeps computing after the client is gone unless the request context is cancelled.
+
+<h4>Retry only what is safe to retry</h4>
+<p>Retry a connection failure, a 503, a timeout on an idempotent request. Do not retry a 400, an authorisation failure, or a non-idempotent write without an idempotency key; the duplicate charge is worse than the error. The correct pattern for writes is a client-generated idempotency key stored by the server with the result, so a retry returns the original outcome instead of performing the operation twice.</p>
+<p>Each retry must also respect the deadline: no point starting attempt three with 5 ms left. Cap attempts, and cap the total time, and prefer retrying at one layer instead of every layer (the classic 3x3x3 retry multiplication).
+
+<h4>Jitter, budgets and the retry storm</h4>
+<p>If every client retries after the same backoff, the retries arrive in synchronised waves. Jitter spreads them. Exponential backoff with <strong>full jitter</strong> (a uniform random delay between zero and the exponential cap) is the simplest scheme that behaves well; decorrelated jitter is similar but less bursty at long delays. A fixed 1s, 2s, 4s schedule without jitter is barely better than no backoff at all.
+
+Retries also need a budget: a limit on retry traffic as a fraction of successful traffic, so that during an outage the retries cannot double the load indefinitely. gRPC's retry throttling and Envoy's retry budget implement this. Finally, consider hedging instead of retrying for read-only, high-fanout calls: send a second request at p95 and take the first answer, which trades a little extra load for a much better tail. Never hedge writes.
+
+<div class="codeWrap"><pre><code># retry.py - bounded attempts, full jitter, and a deadline for the whole call
+import random
+import time
+
+def call_with_retry(fn, deadline_s: float = 3.0, base: float = 0.1,
+                    cap: float = 5.0, attempts: int = 5):
+    start = time.monotonic()
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except TransientError:
+            remaining = deadline_s - (time.monotonic() - start)
+            if remaining > 0 and attempt < attempts:
+                delay = min(cap, base * 2 ** attempt)
+                time.sleep(random.uniform(0, min(delay, remaining)))
+            else:
+                raise</code></pre></div>
+
+<div class="codeWrap"><pre><code># envoy.yml - retries bounded by a budget, not by hope
+retry_policy:
+  retry_on: "5xx,reset,connect-failure,retriable-status-codes"
+  retriable_status_codes: [503]
+  num_retries: 2
+  per_try_timeout: 1s
+  retry_budget:
+    budget_percent: { value: 10 }
+    min_retry_concurrency: 3
+  retriable_request_headers:
+    - name: x-envoy-retry-on</code></pre></div>
+
+<h3 id="ch13-circuit-breakers" data-toc>13.4 Circuit Breakers and Bulkheads</h3>
+<p class="topic-desc">A circuit breaker stops calling something that is already failing; a bulkhead stops one failing dependency from consuming everything. They are complementary, and both are only useful when their thresholds reflect real behaviour.</p>
+
+<h4>The breaker state machine and its failure modes</h4>
+<p>Closed: calls flow, outcomes are recorded. Open: calls fail fast without touching the dependency, for a cooldown. Half-open: a limited number of probe calls decide whether to close again. The failure modes are in the details. A breaker that trips on exceptions but not on timeouts protects you from nothing, because slow is the common failure. A half-open state that admits every waiting caller at once recreates the overload you were trying to escape; permit a handful of probes. Thresholds over too small a window flap; over too large a window they react late. And a breaker is per (caller, dependency, instance) in the real world: one shared breaker for a 50-node dependency hides that only two nodes are sick, while outlier detection per host handles exactly that case.</p>
+<p>Remember what a breaker does not do: it does not fix the dependency, it does not queue work for later, and it does not tell the user anything useful unless you translate "open" into a degraded experience. It buys time and protects the caller's resources. That is all, and it is a lot.
+
+<h4>Bulkheads isolate the blast radius</h4>
+<p>A bulkhead is a partition of a scarce resource: a connection pool per dependency, a thread pool per tenant, a semaphore around an expensive call. Without one, a single slow dependency can occupy every worker, and the service stops serving requests that have nothing to do with it. With one, the damage is confined to the pool that is sick, and the rest of the service keeps working.
+
+Choose the partition by what you want to survive: per dependency (my cache cannot starve my database), per tenant (one noisy customer cannot starve the rest), per priority (health checks and payments keep working while batch jobs wait). The cost is idle capacity and more complexity: a pool sized for the worst case per tenant is mostly empty, so size for the percentile you care about and shed the rest. Process-level isolation (separate deployments, cells) is the same idea with a bigger hammer and a bigger bill.
+
+<h4>Tuning for behaviour, not for the dashboard</h4>
+<p>Instrument state transitions, not just counts: time in open, probe success rate, rejected calls, the error rate that tripped it. Then test the behaviour: kill the dependency in staging and watch whether the caller degrades or collapses. A breaker that opens after the incident is over, or a bulkhead that is never saturated in a test, is configuration you cannot trust.</p>
+
+<div class="codeWrap"><pre><code>resilience4j.circuitbreaker:
+  instances:
+    ledger:
+      slidingWindowType: COUNT_BASED
+      slidingWindowSize: 100
+      failureRateThreshold: 50
+      slowCallRateThreshold: 80
+      slowCallDurationThreshold: 2s
+      waitDurationInOpenState: 30s
+      permittedNumberOfCallsInHalfOpenState: 5
+      automaticTransitionFromOpenToHalfOpenEnabled: true
+      recordExceptions:
+        - java.io.IOException
+        - java.util.concurrent.TimeoutException</code></pre></div>
+
+<div class="codeWrap"><pre><code># bulkhead.py - a per-dependency limit so one slow service cannot eat every worker
+import asyncio
+
+class Bulkhead:
+    def __init__(self, limit: int):
+        self._sem = asyncio.Semaphore(limit)
+        self._queued = 0
+
+    async def run(self, fn, *, max_queue: int = 0):
+        if self._queued >= max_queue:
+            raise RuntimeError("bulkhead_full")   # shed, do not queue forever
+        self._queued += 1
+        try:
+            async with self._sem:
+                return await fn()
+        finally:
+            self._queued -= 1</code></pre></div>
+
+<h3 id="ch13-load-shedding" data-toc>13.5 Load Shedding and Degradation</h3>
+<p class="topic-desc">Every system has a capacity. The only question is whether it refuses work politely at the boundary or collapses while holding a million requests it will never finish.</p>
+
+<h4>Admission control: decide before you queue</h4>
+<p>Admission control is the practice of rejecting work at the front door when the system is full, with a fast, honest response, instead of accepting it and letting latency grow without bound. The signal can be concurrency (in-flight requests against a limit), queue delay, CPU against a target, or an adaptive limit derived from observed latency. The response should be a <code>503</code> with <code>Retry-After</code>, not a request that times out after thirty seconds.
+
+The hard part is choosing the limit. Static limits rot as traffic and hardware change; adaptive concurrency (AIMD, gradient, Vegas-style) adjusts to the latency curve and is what modern proxies and services use. Whatever you pick, shed before the queue, and make the rejection cheap: no database call, no allocation, no logging storm.
+
+<h4>Priority and graceful degradation</h4>
+<p>Not all requests are equal. Classify them: health checks and payment authorisations above recommendations and exports; interactive above batch; a tenant's contractual tier above free. Then reserve separate pools or weights so a low-priority flood cannot starve the high-priority path. Without explicit priority, the queue decides for you, and it usually decides in arrival order, which is the worst possible policy under overload.
+
+Degradation is the product decision that goes with shedding: serve a cached price instead of a live one, hide recommendations, disable typing indicators, switch to read-only, queue writes for later with an honest UI. The rule is that you never fake success for money-moving operations or show stale data without saying so. A degraded mode should be reviewed by the people who own the product, not improvised at 3 a.m.
+
+<h4>Why overloaded systems collapse, and CoDel</h4>
+<p>Queueing theory explains the cliff: waiting time scales like <code>ρ / (1 - ρ)</code> times service time. At 70% utilisation the wait is about 2.3 service times; at 90% it is 9; at 99% it is 99. Past capacity, the queue grows without bound and every request's completion time grows with it, including the ones that would have been fast. Work in the queue also becomes worthless: a request whose client has already timed out still consumes a worker. That is why an overloaded system can serve fewer useful requests than one running at 80%.
+
+The fixes are counter-intuitive. Drop work early. Prefer LIFO or shortest-remaining-time over FIFO, so fresh requests complete instead of waiting behind stale ones. Use CoDel-style control: watch how long requests sit in the queue, and start dropping when the delay exceeds a target for a sustained interval, rather than watching queue length. Keep queues short and bounded. And load-test past the knee, because the shape of the curve is the thing you are designing against.
+
+<div class="codeWrap"><pre><code># shed.py - shed before doing any work, with a fast, honest rejection
+import asyncio
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+slots = asyncio.Semaphore(200)   # in-flight requests this instance will admit
+
+@app.middleware("http")
+async def shed(request: Request, call_next):
+    if slots.locked():
+        return JSONResponse(
+            {"error": "overloaded"},
+            status_code=503,
+            headers={"Retry-After": "1"},
+        )
+    async with slots:
+        return await call_next(request)</code></pre></div>
+
+<div class="codeWrap"><pre><code># degradation.yml - what each dependency failure turns off
+dependencies:
+  recommendations:
+    timeout: 300ms
+    on_failure: hide_section          # the page still renders
+  inventory:
+    timeout: 800ms
+    on_failure: show_cached_price     # stale, but labelled
+  payments:
+    timeout: 5s
+    on_failure: fail_request         # never pretend a charge succeeded</code></pre></div>
+
+<h3 id="ch13-backup-dr" data-toc>13.6 Backup, Disaster Recovery, RPO and RTO</h3>
+<p class="topic-desc">Replication copies mistakes. Backups are the only thing that survives a bad migration, a ransomware event, or a region loss, and they are only real if a restore has been measured.</p>
+
+<h4>RPO and RTO are business numbers</h4>
+<p>Recovery point objective: how much data you may lose, measured in time. Recovery time objective: how long until service is restored. They are not engineering preferences; they are commitments derived from what the business can survive, and they cost money. Five minutes of RPO and one hour of RTO for a payments ledger is a very different architecture (and bill) than 24 hours of RPO and a working day of RTO.
+
+Both are measured end to end. RTO includes detecting the failure, deciding to fail over, executing the runbook, warming caches and verifying. Teams routinely quote the restore time and forget the decision time. Write the numbers down, agree them with the business, and test against them.
+
+<h4>Backup design: 3-2-1-1-0 and restore tests</h4>
+<p>A common rule: three copies of the data, on two different media, one offsite, one immutable or offline, and zero errors after verification. The immutable copy is what survives ransomware and a compromised credentials set; MFA-delete and object lock are implementation details worth knowing. Encrypt backups, store the keys somewhere other than the backup, and keep a copy of the restore procedure offline.
+
+The only meaningful metric is the restore, not the backup. Automate a restore into a scratch environment on a schedule, run a query against the restored data, and record the duration. A backup job that reports success while producing an unrestorable archive is the most expensive kind of green dashboard.
+
+<h4>DR strategies and their cost curve</h4>
+<p>From cheapest to most expensive: backup and restore (hours to days), pilot light (data replicated, minimal services, scale up on failover), warm standby (a scaled-down but functional copy), and multi-site active-active (no failover, but the hardest consistency problems). Choose the cheapest strategy that meets the RPO/RTO, and be explicit about what the DR region cannot do (capacity, quotas, dependencies, DNS TTL).
+
+DR also needs a decision structure: who declares a disaster, who can execute, how the traffic moves (DNS with a short TTL, anycast, a global load balancer), and how you fail back. The runbook should be executable by someone who did not write it, at night, with the primary region unavailable.
+
+<div class="codeWrap"><pre><code># continuous WAL plus a nightly full: point-in-time recovery is the real feature
+pgbackrest --stanza=payments backup --type=full
+pgbackrest --stanza=payments check      # is the archive restorable at all?
+
+# restore to a timestamp, into a scratch path, and verify before declaring success
+pgbackrest --stanza=payments --type=time \
+  --target="2026-12-19 03:14:00+00" --target-action=promote \
+  --pg1-path=/restore/pg restore
+psql -h /restore/pg -c "SELECT count(*) FROM payments;"</code></pre></div>
+
+<div class="codeWrap"><pre><code># dr-plan.yml - the numbers are agreed with the business, not invented by engineering
+tier: payments
+rpo: 5m            # maximum acceptable data loss
+rto: 1h            # maximum acceptable time to restore service
+strategy: warm-standby
+regions: [eu-west-1, eu-central-1]
+drills:
+  - restore-and-verify: monthly
+  - full-failover: quarterly
+  - game-day-with-app-team: twice-a-year</code></pre></div>
+
+<h3 id="ch13-chaos" data-toc>13.7 Chaos Engineering and Game Days</h3>
+<p class="topic-desc">You cannot know how a system fails by reading its architecture. Chaos engineering is the discipline of testing the failure hypothesis with controlled experiments instead of waiting for production to run them for you.</p>
+
+<h4>Hypothesis-driven experiments</h4>
+<p>An experiment starts with a steady-state hypothesis you can measure: "with 500 requests per second, p99 stays under 300 ms and the error rate stays under 1%". Then you inject a variable that mimics a real failure: kill a pod, add 200 ms of network latency, partition a dependency, exhaust a disk, expire a certificate. Then you compare. If the hypothesis holds, you learned something about your resilience; if it breaks, you learned something more valuable, and you have a bug report instead of an incident.
+
+Random destruction ("kill something and see") is not chaos engineering; it is a game of chance with production. The hypothesis, the controlled variable and the measurement are what make it engineering.
+
+<h4>Blast radius and abort conditions</h4>
+<p>Start in staging, then a small production slice, with an explicit blast radius: one pod, one cell, one tenant, one percent of traffic. Define abort conditions before you start (error rate above X, p99 above Y, a human says stop) and make the stop instant and automatic where possible. Schedule experiments in business hours, tell support, and have the on-call aware. A chaos experiment that causes an incident is a failure of the experiment's design, not proof of courage.
+
+Tooling matters less than discipline: Chaos Mesh, LitmusChaos, Gremlin or a shell script that stops a process are all fine if the hypothesis and guardrails are there. Run the same experiment after the fix; a resilience claim that is not re-tested is folklore.
+
+<h4>Game days: people in the loop</h4>
+<p>A game day adds the human system: a scenario, a facilitator, a simulated incident, and the real on-call responding through the real runbooks and communication channels. It tests detection, escalation, the runbook's accuracy, and the dashboards, which code-level chaos never does. Capture the timeline, note where the runbook was wrong, and turn every gap into a ticket. The output of a game day is not "we passed"; it is a shorter list of things that will go wrong more slowly next time.
+
+<div class="codeWrap"><pre><code>apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: ledger-partition
+  namespace: staging
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces: [payments]
+    labelSelectors:
+      app: ledger
+  direction: both
+  duration: "5m"
+  scheduler:
+    cron: "@every 10m"</code></pre></div>
+
+<div class="codeWrap"><pre><code>// game-day.js - steady-state traffic while the experiment runs in the background
+import http from "k6/http";
+import { check } from "k6";
+
+export const options = {
+  scenarios: {
+    steady: {
+      executor: "constant-arrival-rate",
+      rate: 200,
+      timeUnit: "1s",
+      duration: "20m",
+      preAllocatedVUs: 100,
+    },
+  },
+  thresholds: {
+    http_req_duration: ["p(99)&lt;500"],
+    http_req_failed: ["rate&lt;0.01"],
+  },
+};
+
+export default function () {
+  const res = http.post(
+    "https://staging.example.com/v1/payments",
+    JSON.stringify({ amount: 100 }),
+    { headers: { "Content-Type": "application/json" } },
+  );
+  check(res, { "2xx or a fast 503": (r) => r.status &lt; 500 || r.status === 503 });
+}</code></pre></div>
+</section>
+<section class="chapter">
+<h2 id="ch14-chat" data-toc>14 &middot; Day 14: Review Project - Chat Application</h2>
+<p class="topic-desc">A chat system looks simple until you count the connections, the fan-out and the failure modes. This review project takes a real-time messenger end to end: requirements, transport, connection fleets, delivery semantics, storage, groups, encryption and scale.</p>
+
+<h3 id="ch14-requirements" data-toc>14.1 Requirements and Estimation</h3>
+<p class="topic-desc">The chat design is won or lost in the first ten minutes, when you decide what is in scope and which numbers you are designing against.</p>
+
+<h4>Functional scope: the smallest chat that is honest</h4>
+<p>Start with the behaviours users expect and name them precisely: one-to-one messages, group conversations, text plus media references, delivery to offline devices, multi-device sync, read receipts, presence and typing, edit and delete, and end-to-end encryption. Then state the non-goals: voice and video calls belong to an SFU and a different latency budget, bots and integrations are an API surface, federation is a whole other trust model. A design that quietly includes all of them is a design that explains none of them.
+
+Two scope questions change the architecture more than any other: are messages end-to-end encrypted, and how long are they retained? E2EE removes server-side search, server-side moderation and simple key management, while retention turns storage from a cache into a compliance system with deletion obligations.
+
+<h4>Non-functional requirements</h4>
+<p>Make the numbers explicit. Send-to-display p99 under 500 ms in the same region for online recipients; near-instant for the sender's own device (optimistic UI). Durability: an acknowledged message is never lost, which is not the same as "delivered exactly once". Ordering: per conversation, not global. Availability: 99.95% for the send path, which is about 22 minutes a month. Recovery: RPO of five minutes, RTO of an hour. Scale: tens of millions of daily users, millions of concurrent connections. Security: E2EE for content, TLS everywhere, strong authentication. Retention and deletion: a stated period plus a GDPR-style delete path that also reaches backups.
+
+The trade-offs hide in the adjectives. "Online recipient" lets you exclude push latency. "Per conversation" ordering is cheap; global ordering is not. "Acknowledged" needs a definition: acknowledged by the server after durable append, or by the recipient's device? Say which, because the UI's check marks are a promise.
+
+<h4>Back-of-the-envelope</h4>
+<p>Fifty million daily users sending forty messages each is two billion messages a day, about 23,000 per second on average and perhaps 115,000 at a 5x peak. With an average fan-out of eight (groups included) that is roughly 185,000 deliveries per second average, close to a million at peak. At 300 bytes per message, text storage is about 600 GB a day, 220 TB a year before indexes and replication; media dwarfs it and belongs in object storage with only references in the message store. Ten million concurrent connections at 20 KB each is 200 GB of gateway memory, and at 100,000 connections per gateway, a hundred gateways. Those four numbers (messages/s, deliveries/s, connections, storage/year) are what every later decision has to fit.
+
+<div class="codeWrap"><pre><code># estimate.py - first-pass capacity numbers for a chat service
+dau = 50_000_000
+messages_per_user_day = 40
+avg_fanout = 8              # a message lands in 8 inboxes on average, groups included
+bytes_per_message = 300     # text + ids + indexes, before media
+seconds_per_day = 86_400
+
+msg_per_s = dau * messages_per_user_day / seconds_per_day
+deliveries_per_s = msg_per_s * avg_fanout
+storage_per_day = msg_per_s * bytes_per_message * seconds_per_day
+
+print(f"messages/s (avg):   {msg_per_s:,.0f}")
+print(f"deliveries/s (avg): {deliveries_per_s:,.0f}")
+print(f"storage/day:        {storage_per_day / 1e9:,.1f} GB")
+print(f"storage/year:       {storage_per_day * 365 / 1e12:,.1f} TB")
+print(f"peak (5x average):  {msg_per_s * 5:,.0f} messages/s")</code></pre></div>
+
+<h3 id="ch14-transport" data-toc>14.2 Transport Choice</h3>
+<p class="topic-desc">The transport decides what the rest of the system can assume: ordered bidirectional frames, server push, or a polite request-response dance every few seconds.</p>
+
+<h4>The candidates and what each is good at</h4>
+<p>WebSocket is the default for a chat client: one TCP connection, bidirectional frames, low overhead after the upgrade. Its weakness is that it is a dumb pipe: you own reconnection, heartbeats, framing and backpressure. Server-sent events are simpler and reconnection is built in (the browser resends with <code>Last-Event-ID</code>), but they are one-way, which is fine for receiving messages and awkward for typing indicators and sends, which then need separate requests. Long polling is the fallback that works everywhere, at the cost of latency and request overhead. HTTP/3 over QUIC helps mobile clients on lossy networks, because a lost packet no longer blocks every stream on the connection, and connection migration survives a Wi-Fi-to-cellular switch. WebTransport exposes streams and datagrams over HTTP/3 when you need them.
+
+Pick one primary transport and one fallback, and keep the protocol above the transport identical so a client can switch without changing its state machine.
+
+<h4>Mobile realities</h4>
+<p>A phone will not keep your socket open when the app is backgrounded; the operating system suspends it, and the process may be killed. The real design is: a foreground socket for live traffic, push notifications (APNs, FCM) to wake the app when a message arrives, and a resume protocol that fetches everything missed since a cursor when the app returns. Design for the reconnect, not for the always-on connection. Desktop and web clients are the opposite: many tabs, long-lived sockets, and the browser's per-origin connection limits to respect.
+
+Push payloads should carry an id and a hint, never the message content in plaintext if you claim E2EE, and never a secret the notification service should not see. A push is a hint to fetch, not a delivery.
+
+<h4>Framing, versioning and backpressure</h4>
+<p>Define a frame envelope from day one: version, type, message id, timestamp, payload. JSON is fine to start and expensive later; protobuf or a compact binary format cuts bytes per frame, which matters at a million deliveries per second. Cap the frame size, reject unknown types cleanly, and version the protocol so old mobile clients can keep working for months. Every connection needs a bounded send queue: when a slow consumer's buffer is full you either drop the connection (and let resume recover) or coalesce events (presence, typing). Unbounded buffering is how a gateway with 100,000 connections runs out of memory.
+
+<div class="codeWrap"><pre><code>// client.js - reconnect with a cursor, and never lose a message on a flaky link
+let cursor = localStorage.getItem("cursor") ?? null;
+let backoff = 500;
+
+function connect() {
+  const ws = new WebSocket(`wss://chat.example.com/ws?resume_from=${cursor ?? ""}`);
+  ws.onopen = () => { backoff = 500; };
+  ws.onmessage = (event) => {
+    const frame = JSON.parse(event.data);
+    if (frame.type === "message") {
+      cursor = frame.seq;              // advance only after the UI persisted it
+      localStorage.setItem("cursor", cursor);
+      render(frame);
+    }
+  };
+  ws.onclose = () => {
+    setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 30_000);
+  };
+}
+connect();</code></pre></div>
+
+<div class="codeWrap"><pre><code>GET /events?since=88421 HTTP/1.1
+Host: chat.example.com
+Accept: text/event-stream
+
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Cache-Control: no-cache
+X-Accel-Buffering: no
+
+id: 88422
+event: message
+data: {"conv":"c-17","seq":88422,"text":"hello"}</code></pre></div>
+
+<h3 id="ch14-connections" data-toc>14.3 Connection Management at Scale</h3>
+<p class="topic-desc">Chat is one of the few systems where the number of open connections is a first-class capacity number. Holding millions of mostly idle sockets is a different engineering problem from serving requests.</p>
+
+<h4>The gateway fleet and the session registry</h4>
+<p>Connections are handled by a stateless-ish gateway fleet whose state is "who is connected where". Each gateway registers <code>(user, device, gateway, connection id)</code> in a registry such as Redis or etcd with a TTL refreshed by heartbeats, and a sender looks up the recipient's gateway to route a message. The registry is soft state: if a gateway dies, its entries expire and clients reconnect elsewhere. Do not over-engineer routing; a hash of the user id to a gateway is tempting until rebalancing forces a reconnect storm, so a small registry is usually worth the extra hop.
+
+Keep the gateway dumb: authenticate the connection, keep it alive, enforce per-connection limits, forward frames to the delivery tier. Business logic in the gateway means every deploy disconnects every user, and you lose the ability to scale the two independently.
+
+<h4>Heartbeats, resume and reconnect storms</h4>
+<p>Mobile NATs drop idle mappings in 30-60 seconds in some networks, and load balancers close idle connections at 60-120 seconds by default; the heartbeat must be shorter than both, and the load balancer's idle timeout must exceed the heartbeat. Ping every 20-30 seconds, treat two missed pongs as dead, and let the client reconnect with a resume cursor so nothing is lost. The server replays from a durable log or inbox since the cursor, and the client dedupes.
+
+The reconnect storm is the classic failure: a gateway or a whole zone goes down, a million clients reconnect at once, TLS handshakes exhaust the remaining gateways, and the system re-fails. Mitigate with jittered reconnect delays, exponential backoff, DNS and load-balancer caching, and capacity headroom sized for a zone loss rather than for steady state. A drained gateway (rolling deploy) should tell clients to reconnect elsewhere with a delay, not slam the door.
+
+<h4>Capacity math</h4>
+<p>Count file descriptors (two per connection at least, plus TLS), memory per connection (read/write buffers dominate, not the socket struct), and TLS handshake CPU. At 100,000 connections per gateway, kernel limits (<code>nofile</code>, <code>somaxconn</code>, ephemeral port ranges), load balancer limits and deployment time all matter. Rolling a gateway fleet of a hundred nodes with 100,000 connections each means ten million reconnects per deploy; either drain slowly or make reconnects cheap enough that it does not matter. Measure connections per second, not just messages per second.
+
+<div class="codeWrap"><pre><code># upgrade, timeouts and the buffer setting that bites WebSockets
+location /ws {
+    proxy_pass http://gateway_pool;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 75s;     # must exceed the app heartbeat interval
+    proxy_send_timeout 75s;
+    proxy_buffering off;       # stream frames, do not accumulate them
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># who is connected to which gateway, with a TTL so a dead gateway expires
+redis-cli HSET conn:u-88421 gateway gw-17 seq 88422
+redis-cli EXPIRE conn:u-88421 90        # refreshed by a heartbeat every 30s
+redis-cli GET conn:u-88421</code></pre></div>
+
+<h3 id="ch14-delivery" data-toc>14.4 Message Delivery and Ordering</h3>
+<p class="topic-desc">The network can lose, duplicate and reorder. The design's job is to choose which of those the product tolerates and where the remaining guarantees are enforced.</p>
+
+<h4>Per-conversation ordering</h4>
+<p>Global ordering is unnecessary and unaffordable; users only perceive order within a conversation. Assign a monotonic sequence per conversation at the storage layer, where the write is already serialised, and let clients display only a contiguous prefix: hold later messages in a buffer until the gap is filled, with a timeout that triggers a server fetch if the gap does not close. The sequence is also the resume cursor and the basis for read receipts. Two writers appending concurrently must be serialised by a row lock or a single-partition append, which caps a conversation's write throughput at what one partition can do. That is acceptable, and it is the reason conversations are the natural shard.
+
+<h4>At-least-once plus dedupe</h4>
+<p>Exactly-once delivery over a network is a myth; exactly-once <em>effects</em> are achievable with idempotency. The server appends durably, acknowledges, and may deliver twice (retry, reconnect, fan-out replay). The client dedupes on a message id generated by the sender (UUIDv7 is a good choice: unique, sortable, no coordination) or on the conversation sequence. Keep the dedupe window at least as long as the replay window. The same idea protects the write path: an idempotency key on send means a retried HTTP request does not create two messages.
+
+Distinguish the acknowledgements: server ack (durable), delivered ack (reached a device), read ack (user saw it). Each is a different product feature with a different cost.
+
+<h4>Offline delivery and the retry path</h4>
+<p>For each recipient, maintain a durable inbox or a cursor into the conversation log. If the user is online, push over the socket; if not, leave it in the inbox and send a push notification. On reconnect, the client sends its per-device cursor and the server replays. Multi-device means one cursor per device, not per user, or a device that was offline for a week will silently miss messages. Cap the replay, then fall back to a sync endpoint that paginates.
+
+Retries interact with ordering: a retried delivery must not be re-inserted out of order. Retrying the same sequence number is safe (dedupe), retrying by re-appending is not. Prefer the durable log as the source of truth and treat sockets as a best-effort tail on top of it.
+
+<div class="codeWrap"><pre><code>-- per-conversation sequence: the conversation row is the serialization point
+WITH next AS (
+  UPDATE conversations
+  SET next_seq = next_seq + 1
+  WHERE id = $1
+  RETURNING next_seq
+)
+INSERT INTO messages (conv_id, seq, msg_id, sender_id, body)
+SELECT $1, next_seq, $2, $3, $4 FROM next
+RETURNING seq;</code></pre></div>
+
+<div class="codeWrap"><pre><code>// dedupe.ts - at-least-once delivery means the client must be idempotent
+const seen = new Map&lt;string, number&gt;();   // msg_id -> seq, bounded elsewhere
+
+export function accept(frame: { msgId: string; seq: number }): boolean {
+  if (seen.has(frame.msgId)) return false;  // duplicate from a retry or replay
+  seen.set(frame.msgId, frame.seq);
+  return true;
+}
+
+export function renderInOrder(
+  buffer: Map&lt;number, string&gt;,
+  next: number,
+  frame: { seq: number; body: string },
+): void {
+  buffer.set(frame.seq, frame.body);
+  while (buffer.has(next)) {
+    render(buffer.get(next)!);
+    buffer.delete(next);
+    next += 1;
+  }
+}</code></pre></div>
+
+<h3 id="ch14-storage" data-toc>14.5 Storage Model</h3>
+<p class="topic-desc">Chat storage is append-heavy, read-recent and always queried by conversation. The schema should say that out loud instead of pretending it is a general-purpose database.</p>
+
+<h4>Access patterns first</h4>
+<p>Writes are almost all appends; reads are the last N messages of a conversation, a range scan by sequence, and point lookups by message id for edits and receipts. There are few cross-conversation queries, which is a gift: the conversation id is a natural partition key and every query can carry it. Media is different: large immutable blobs go to object storage, and the message row keeps a reference and a key. Deletes and edits are rare but must be modelled (tombstones, an edited_at column, or a separate revisions table).
+
+Say what you need from the store: durable append, per-partition ordering, range reads, TTL or retention, and multi-region replication. A relational database satisfies all of it at moderate scale; a wide-column store (Cassandra, ScyllaDB) or a log does better at extreme write rates because it never does a random update.
+
+<h4>The schema</h4>
+<p>Metadata in a relational store: conversations, members, devices, receipts, conversation-level counters. Messages can live beside it or in a partitioned wide-column table keyed by <code>(conv_id, seq)</code> with a time-bucketed clustering key if rows are huge. An inbox table per user (or a cursor) serves offline delivery. Receipts are their own table because they are updated far more often than messages are written.
+
+Indexes should follow the queries: primary key <code>(conv_id, seq)</code> covers history; a secondary index by <code>msg_id</code> covers edits and dedupe; <code>(user_id, conv_id)</code> covers the conversation list. Every extra index is write amplification, which at 23,000 messages per second is a real bill.
+
+<h4>Tiering and retention</h4>
+<p>Hot data is the last few weeks; warm is the rest of the year; cold is everything older, in object storage, restored rarely. Partition by time so retention is a partition drop rather than a million deletes, and make deletion reach backups and media or your compliance claim is false. E2EE has a price here: the server cannot index message content, so search is client-side over the synced history, or you accept a trade (searchable metadata, or a trusted search service that breaks the E2EE promise). Write that trade-off down; it is exactly the kind of decision the review is looking for.
+
+<div class="codeWrap"><pre><code>-- metadata in a relational store; message bodies may live elsewhere
+CREATE TABLE conversations (
+  id        uuid PRIMARY KEY,
+  kind      text NOT NULL CHECK (kind IN ('direct', 'group')),
+  next_seq  bigint NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE conversation_members (
+  conv_id       uuid REFERENCES conversations(id),
+  user_id       uuid NOT NULL,
+  role          text NOT NULL DEFAULT 'member',
+  joined_at     timestamptz NOT NULL DEFAULT now(),
+  last_read_seq bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (conv_id, user_id)
+);
+
+CREATE TABLE messages (
+  conv_id    uuid NOT NULL,
+  seq        bigint NOT NULL,
+  msg_id     uuid NOT NULL,
+  sender_id  uuid NOT NULL,
+  body       text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (conv_id, seq),
+  UNIQUE (msg_id)
+);
+
+CREATE INDEX ON messages (conv_id, created_at DESC);</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- the history query must be a range scan on the primary key, not a sort
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT seq, sender_id, body
+FROM messages
+WHERE conv_id = '9c2f0b7e-0000-4000-8000-000000000001' AND seq > 120000
+ORDER BY seq
+LIMIT 50;</code></pre></div>
+
+<h3 id="ch14-groups-presence" data-toc>14.6 Groups, Presence and Receipts</h3>
+<p class="topic-desc">Groups change the fan-out, presence is ephemeral state that must never touch the database, and receipts are a write-amplification trap dressed as a small UI feature.</p>
+
+<h4>Group fan-out</h4>
+<p>Fan-out on write copies each message into every member's inbox: fast reads, expensive writes, and a nightmare when a 100,000-member group is active. Fan-out on read stores the message once in the conversation and lets each member pull it: cheap writes, expensive reads and a heavier sync path. The usual answer is hybrid: fan out for small groups (say under a few hundred members), read for large ones, and make the threshold a config knob you can tune with real traffic. Membership churn is the hard part: joining a group must not replay three years of history unless the product says so, leaving must stop delivery without breaking the reader's local history, and with E2EE every membership change is also a key rotation.
+
+<h4>Presence as soft state</h4>
+<p>Presence is "is this user online right now", it is wrong five seconds later, and it must be cheap. Keep it in memory or Redis with a TTL refreshed by heartbeats; never write it to the primary database. Subscriptions are the scaling problem: a user in 200 groups with 50,000 members cannot receive every member's status changes. Batch and debounce: compute presence when a screen is visible, for users the client actually displays, in one MGET rather than N round trips. Typing indicators are even more ephemeral: pub/sub, short TTL, dropped under load, and never persisted.
+
+<h4>Receipts and write amplification</h4>
+<p>A delivered or read receipt per message per device is a write storm. Coalesce it: store the maximum delivered sequence per (conversation, user, device) and the maximum read sequence per (conversation, user), and let readers derive the rest. Batch updates over a short window (one write per conversation per second, not per message), and propagate receipts through the same fan-out path as messages, or accept that they are eventually consistent. Privacy matters too: read receipts are opt-out in most products, and the last-seen timestamp is a safety feature for some users and a risk for others. Design the setting, not just the table.
+
+<div class="codeWrap"><pre><code># presence: one key per user, a short TTL, and a batched read for a group
+redis-cli SET presence:u-88421 '{"gw":"gw-17","ts":1766188800}' EX 45
+redis-cli GET presence:u-88421
+redis-cli MGET presence:u-1 presence:u-2 presence:u-3</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- receipts: keep the maximum, not every event
+UPDATE conversation_members
+SET last_read_seq = GREATEST(last_read_seq, $3)
+WHERE conv_id = $1 AND user_id = $2;
+
+INSERT INTO receipts (conv_id, user_id, device_id, delivered_seq)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (conv_id, user_id, device_id)
+DO UPDATE SET delivered_seq = GREATEST(receipts.delivered_seq, EXCLUDED.delivered_seq);</code></pre></div>
+
+<h3 id="ch14-e2ee" data-toc>14.7 End-to-End Encryption</h3>
+<p class="topic-desc">E2EE moves the trust boundary from the server to the client, and with it a large amount of complexity. It is a product promise with architectural consequences, not a checkbox on the transport.</p>
+
+<h4>What E2EE protects, and what it does not</h4>
+<p>It protects message content from the server, from database and backup theft, and from network attackers. It does not hide metadata: who talks to whom, when, how often, message sizes, group membership and IP addresses are all visible to the server unless you work much harder (sealed sender, traffic padding, mixing). It does not protect against a compromised client: XSS in the web app, a malicious update, a forensic tool on an unlocked phone. State the threat model in one paragraph, because "encrypted" invites users to assume all of it.
+
+<h4>Key agreement and ratcheting</h4>
+<p>Each pair of devices establishes a shared secret with an authenticated key exchange, then the Double Ratchet derives a new key per message: a Diffie-Hellman ratchet for post-compromise security and a symmetric chain for forward secrecy. Modern deployments combine X25519 with ML-KEM (PQXDH in Signal, or MLS's ciphersuite) so recorded traffic survives a future quantum adversary. Groups are the hard case: pairwise sessions are O(n²) in members and membership changes are messy, which is why MLS (RFC 9420) exists with a tree-based group key agreement (TreeKEM) and a defined epoch for membership changes. Safety numbers or key transparency let users verify that a key belongs to the person they think it does, without trusting the server's directory.
+
+<h4>Multi-device, backups and real costs</h4>
+<p>A user with a phone, a laptop and a tablet is three devices, each with its own keys and sessions. Device lists become part of the protocol state, linking a device is a security-sensitive flow, and losing a device must not lose history. Encrypted key backup (derived from a passphrase, a PIN, or a hardware key) is the usual answer, and it makes the backup a target: rate-limit the passphrase, use a slow KDF, and be honest that a forgotten key means unrecoverable messages. Media is encrypted per file with a random key, and the key travels in the message.
+
+The costs are real: no server-side search or spam scanning, harder moderation, more client complexity, and a key-management UX that users will get wrong. Decide which of those you accept before you promise E2EE.
+
+<div class="codeWrap"><pre><code># kex.py - one X25519+HKDF step; real protocols add authentication and a ratchet
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+alice = X25519PrivateKey.generate()
+bob = X25519PrivateKey.generate()
+
+bob_pub_raw = bob.public_key().public_bytes(
+    serialization.Encoding.Raw, serialization.PublicFormat.Raw
+)
+shared = alice.exchange(X25519PublicKey.from_public_bytes(bob_pub_raw))
+
+root_key = HKDF(
+    algorithm=hashes.SHA256(), length=32, salt=None, info=b"chat-root-v1"
+).derive(shared)
+print(root_key.hex())</code></pre></div>
+
+<div class="codeWrap"><pre><code>{
+  "v": 2,
+  "conv": "c-17",
+  "sender_device": "d-3",
+  "header": { "dh": "base64...", "pn": 12, "n": 7 },
+  "ciphertext": "base64...",
+  "sig": "base64..."
+}</code></pre></div>
+
+<h3 id="ch14-scaling" data-toc>14.8 Scaling and Failure Modes</h3>
+<p class="topic-desc">A chat design at scale is a set of shards, a fleet of stateful gateways and a delivery log. The interesting engineering is what happens when one of them is having a bad day.</p>
+
+<h4>Sharding by conversation</h4>
+<p>Shard messages by conversation id: every message of a conversation lands on one shard, which gives ordering for free and an even spread if conversations are numerous. A directory maps conv_id to shard, and rebalancing means moving whole conversations, which is expensive but rare. The exception is the giant group, where one conversation can outgrow a shard: handle it with fan-out on read, read replicas, or by splitting the delivery work while the message log stays single-writer. Detect hot partitions from per-shard write rate and consumer lag, and design the escape hatch before you need it.
+
+<h4>Failure modes and symptoms</h4>
+<p>Gateway loss: clients reconnect elsewhere, the registry TTL cleans up, and the storm is the risk, not the loss. Registry staleness: messages routed to a dead gateway, so delivery must always be confirmed by ack and retried via the durable inbox. Delivery backlog: consumer lag grows, push notifications go out, and the right response is to shed non-critical work (receipts, presence) before messages. Hot Kafka partition: one conversation or one shard dominates, fixed by better keying or a dedicated path. Database shard failover: some conversations are unavailable for a minute; say so, and do not pretend the whole product is down. Reconnect storm: the thundering herd after a deploy or zone loss, fixed with jitter and headroom. Split brain in metadata: fencing plus a single writer per conversation.
+
+Write the symptom-to-cause table for the on-call, because at 3 a.m. "messages delayed" needs to point at a backlog, a hot shard or a down gateway, not a theory.
+
+<h4>Multi-region</h4>
+<p>The simplest correct topology is a home region per conversation: all writes for a conversation go there, with asynchronous replication to other regions for reads and failover. That gives low write latency for local users and an RPO greater than zero for cross-region failover, which you must state. Reads can be served locally (possibly stale) or forwarded to the home region. Presence and typing are regional and lossy by nature; message history is not. Failover needs the same discipline as any other DR: DNS or anycast steering, capacity in the receiving region, and a way to fail back. Active-active for chat metadata is possible with a consensus-backed directory, but the per-conversation single writer is what makes ordering cheap, so do not give it up without a reason.
+
+<div class="codeWrap"><pre><code># kafka-topic.yml - partitions are the unit of parallelism and of ordering
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: chat-delivery
+spec:
+  partitions: 48
+  replicas: 3
+  config:
+    min.insync.replicas: "2"
+    retention.ms: "604800000"
+    max.message.bytes: "1048576"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: delivery-workers
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: delivery-workers
+  minReplicas: 6
+  maxReplicas: 60
+  metrics:
+    - type: Pods
+      pods:
+        metric: { name: kafka_consumer_lag }
+        target: { type: AverageValue, averageValue: "5000" }</code></pre></div>
+
+<div class="codeWrap"><pre><code># which partition is the hot one? lag per partition, worst first
+kafka-consumer-groups.sh --bootstrap-server kafka:9092 \
+  --describe --group delivery-workers | sort -k5 -n -r | head</code></pre></div>
+
+<h3 id="ch14-exercises" data-toc>14.9 Exercises</h3>
+<p class="topic-desc">Design is learned by doing it under constraints. These exercises are graded on the reasoning and the trade-offs you name, not on the number of boxes in the diagram.</p>
+
+<h4>Core exercises</h4>
+<p>1. Design a one-to-one chat for 10 million daily users with E2EE, 500 ms p99 send-to-display and a five-year retention policy. State the RPO/RTO and what you do when a gateway zone dies. 2. Add group chat with 200-member groups. Where does fan-out happen, and what changes at 50,000 members? 3. Design multi-device sync: a user with four devices, one offline for two weeks. What is the cursor model, and what does the offline device see when it returns? 4. Add delivered and read receipts without multiplying writes by the number of messages. 5. Design presence and typing for a user in 300 groups, and say what you drop under load. 6. Store media (images, 100 MB videos) with E2EE. What does the server see, and how is deletion enforced?
+
+Each answer should fit in two pages: requirements with numbers, a data model, the main flows, and a failure table.
+
+<h4>Stretch exercises</h4>
+<p>7. Multi-region: users in three continents, one home region per conversation. Quantify the RPO of your failover and the latency of a cross-region read. 8. E2EE search: users want full-text search over their history without the server reading it. Compare client-side index, encrypted index, and a trusted search enclave; pick one and defend it. 9. A 100,000-member announcement group with 1,000 messages per minute: design the fan-out, the storage and the backpressure. 10. Abuse and compliance: spam, CSAM reporting, legal hold and GDPR deletion in an E2EE system. What can you actually do, and what do you have to tell the user you cannot? 11. Cost: estimate the monthly bill at 50 million DAU for storage, bandwidth and connections, and find the three line items that dominate.
+
+<h4>Self-grading rubric</h4>
+<p>Score each answer out of ten per dimension. <strong>Requirements and estimation (20%)</strong>: numbers, explicit non-goals, RPO/RTO. <strong>Data model (20%)</strong>: access patterns first, partition key justified, retention and deletion. <strong>Delivery semantics (15%)</strong>: ordering scope, dedupe, ack definition, offline path. <strong>Failure modes (20%)</strong>: a symptom-to-cause table, blast radius, degradation choices. <strong>Security and privacy (15%)</strong>: threat model, E2EE limits, metadata, secrets. <strong>Operability and cost (10%)</strong>: observability, deploy and drain, a back-of-envelope bill.
+
+A strong answer names a trade-off and then chooses: "per-conversation ordering, because global ordering would require a single writer". A weak answer lists technologies without saying what each one buys. If you cannot state what you would do differently at 10x the traffic, you have not finished the design.
+
+<div class="codeWrap"><pre><code>// load.js - ramp past the peak estimate and watch the p99, not the average
+import http from "k6/http";
+import { check, sleep } from "k6";
+
+export const options = {
+  stages: [
+    { duration: "2m", target: 500 },
+    { duration: "10m", target: 5000 },
+    { duration: "2m", target: 0 },
+  ],
+  thresholds: {
+    http_req_duration: ["p(95)&lt;300", "p(99)&lt;800"],
+    http_req_failed: ["rate&lt;0.01"],
+  },
+};
+
+export default function () {
+  const res = http.get(
+    "https://staging.example.com/v1/conversations/c-17/messages?limit=50",
+  );
+  check(res, { ok: (r) => r.status === 200 || r.status === 429 });
+  sleep(1);
+}</code></pre></div>
+</section>

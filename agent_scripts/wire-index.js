@@ -35,6 +35,8 @@ const INSERTS = [
   { file: 'static-dynamic-website-development.html', cat: 'web-basics', hue: 200, letter: 'S', title: 'Static & Dynamic Sites',
     desc: 'How static and dynamic websites are built, generated, hosted and scaled.' },
   // Architecture (28)
+  { file: 'system-design-mastery.html', cat: 'architecture', hue: 28, letter: 'S', title: 'System Design Mastery',
+    desc: 'The 21-day expert path: requirements, estimation, storage, caching, messaging, consensus, observability, security, resilience and a capstone.' },
   { file: 'microservices.html', cat: 'architecture', hue: 28, letter: 'M', title: 'Microservices',
     desc: 'Design and operate microservices: boundaries, communication, data ownership, resilience and scaling.' },
   // Frameworks (148)

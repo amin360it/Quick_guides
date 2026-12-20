@@ -1,0 +1,745 @@
+<section class="chapter">
+<h2 id="ch0-orientation" data-toc>0 &middot; Orientation: The 21-Day Path</h2>
+<p class="topic-desc">System design is learned in iterations, not in one sitting. This chapter sets up the three weeks, the daily loop and the notation used throughout, so every later chapter can spend its words on trade-offs instead of definitions.</p>
+
+<h3 id="ch0-what-covers" data-toc>0.1 What System Design Covers</h3>
+<p class="topic-desc">System design is the work between a fuzzy product idea and a system that can be operated: deciding what must be true, sketching components that can satisfy it, and estimating whether the result is affordable.</p>
+
+<h4>The three layers of every design</h4>
+<p>Every design answer, whether a whiteboard sketch or a 40-page RFC, lives on three layers. The <strong>requirements</strong> layer states who the system serves, what it must do, and the numbers it must hit: latency, availability, durability, consistency, cost. The <strong>architecture</strong> layer turns that into components, interfaces, data ownership and request flows: an API, a database schema, a cache, a queue, a deployment topology. The <strong>operations</strong> layer answers how the thing is deployed, observed, failed over, recovered and paid for.</p>
+<p>A design that covers only the first two is a diagram, not a system. Most of the failures that hurt in production live on the third layer: nobody knew which metric meant the checkout path was degrading, the restore had never been tested, or the cost of cross-region replication was never in the budget. Interviewers and senior reviewers are usually testing whether you know which layer you are currently ignoring.</p>
+
+<h4>What the discipline is not</h4>
+<p>It is not a catalogue of technologies. Saying "we'll put Kafka in front of it" is not a design decision; it is a name. The decision is "writes can be asynchronous because the user does not need to see the result before the next screen, and we need replay after a bug, so a durable log with consumer groups is a better fit than a queue". The technology follows the argument, never the reverse.</p>
+<p>It is also not a one-time phase. A system is designed continuously: capacity decisions at 10x, new compliance requirements, a database version that changes a query plan, an incident that reveals a hidden dependency. Treating design as something that ends at launch is how systems become unmaintainable while everyone insists nothing changed.</p>
+
+<h4>The questions every design answers</h4>
+<p>Regardless of topic, a useful design answers the same handful of questions: where does state live, and who owns it? What happens when each component dies, slows down, or returns stale data? How does data get from A to B, synchronously or otherwise, and what happens to the message in between? What is the read/write ratio, and what does it imply for caching and replication? What is the unit of consistency, and which operations actually need it? What does the whole thing cost at 10x today's traffic?</p>
+<p>If you can answer those for a design, the specific technologies are a detail. If you cannot, no amount of naming products will save the answer.</p>
+
+<div class="codeWrap"><pre><code># design-brief.yaml - the one-page artifact each exercise in this guide produces
+problem: read-later
+users:
+  primary: commuters who save long articles
+  scale: 2_000_000 monthly, 200_000 daily
+functional:
+  - save a URL with an optional title and tags
+  - list saved items, newest first
+  - mark an item read or unread
+nonfunctional:
+  read_latency_p95_ms: 200
+  save_latency_p95_ms: 400
+  availability: "99.9"        # about 43 minutes of downtime a month
+  durability: "99.999999"     # a saved item must never vanish
+  consistency: read-your-writes for the saving user
+out_of_scope:
+  - full-text extraction of article bodies
+  - social features and sharing</code></pre></div>
+
+<h3 id="ch0-three-weeks" data-toc>0.2 The Three-Week Map</h3>
+<p class="topic-desc">The 21 days are three passes over the same material at increasing altitude: foundations, then depth and failure, then synthesis.</p>
+
+<h4>Week one: foundations and a first end-to-end design</h4>
+<p>Days 1-7 build the vocabulary and the habits. Day 1 defines what design is and how to estimate. Day 2 covers scaling, statelessness, load balancing, caching and queueing intuition. Day 3 is databases and storage, including the honest version of CAP. Day 4 is networking: the request path, DNS, TCP and QUIC, TLS, HTTP versions, CDNs and gateways. Day 5 goes deep on caching strategies and their failure modes. Day 6 is queues and event-driven design. Day 7 is a complete URL-shortener walk-through that deliberately reuses every prior chapter.</p>
+<p>The shortener is small enough to hold in your head and still forces key generation, read-heavy scaling, analytics and abuse handling. Do not skip it because it sounds trivial; the point is to practise the full loop, not to be challenged by the domain.</p>
+
+<h4>Week two: depth, failure and operations</h4>
+<p>Days 8-14 shift from "what is this block" to "how does this block fail". Load balancing in depth, distributed foundations (failure models, consistency, consensus, leader election, time), microservices and their operational bill, observability, security, reliability, and a chat application that forces long-lived connections, delivery semantics, presence and end-to-end encryption. This is the week where the answers start depending on numbers rather than names.</p>
+<p>If you can only do one thing in week two, do the distributed foundations and the reliability chapter. Almost every hard interview question and every hard production incident is one of their ideas wearing a product costume.</p>
+
+<h4>Week three: breadth and synthesis</h4>
+<p>Days 15-21 cover data-intensive systems, search and recommendations, global scale, cloud-native infrastructure, real case studies, the interview format, and a capstone e-commerce platform. The capstone is intentionally the union of everything: catalogue, cart, checkout, inventory, payments, fulfilment, flash sales, SLOs and cost. If a chapter did not stick, the capstone is where it shows up as a missing constraint.</p>
+<p>The case studies on day 19 are not there to be memorised. They are there to show that the same trade-offs recur under different constraints, and to give you a repertoire of arguments rather than a repertoire of diagrams.</p>
+
+<h4>Compressing the plan</h4>
+<p>A 21-day plan is a default, not a contract. With one week, do days 1-3, 7, 13 and 21, and skim the rest as reference. With three days before an interview, do requirements, estimation, scaling, caching and one full design, then read the rubric. The chapters are written to stand alone, so a shortcut costs breadth, not correctness.</p>
+
+<div class="codeWrap"><pre><code># bash - create a 21-day study log, one file per day
+mkdir -p ssd-log
+for d in $(seq -w 1 21); do
+  printf '# Day %s\n\n- Question:\n- What I designed:\n- Numbers I derived:\n- What broke first:\n' \
+    "$d" > "ssd-log/day-$d.md"
+done
+# fill one file a day; reread files before the capstone and the interview chapter</code></pre></div>
+
+<h3 id="ch0-daily-loop" data-toc>0.3 The Daily Study Loop</h3>
+<p class="topic-desc">A study day is not "a chapter read". It is a cycle of input, retrieval and one artifact you can defend.</p>
+
+<h4>The four passes: read, sketch, build, explain</h4>
+<p><strong>Read</strong> once for shape: what problem does this chapter solve, and what are its three main ideas? Do not take notes on the first pass; you will copy sentences instead of understanding. <strong>Sketch</strong> from memory: close the page and draw the diagram plus the numbers. The gaps you notice are the actual study list. <strong>Build</strong> the smallest runnable artifact the chapter supports: a query, a load-test script, a config, a 30-line simulation. <strong>Explain</strong> it in 150 words as if to a colleague, including one trade-off and one failure mode. If you cannot, you have recognition, not knowledge.</p>
+
+<h4>Timeboxing and the forgetting curve</h4>
+<p>Work in 90-minute blocks: one block for reading and sketching, a short break, one block for building and notes. End every day with five minutes of retrieval: three questions you would fail if asked cold. Revisit each day's material after one, three and seven days. Spacing feels slower than rereading, and is measurably faster at retention because each recall attempt strengthens the path instead of merely refreshing familiarity.</p>
+
+<h4>The design journal that compounds</h4>
+<p>Keep one entry per exercise: the problem, the requirements you assumed, your estimate, the diagram, the decisions with their reasons, and what would break at 10x. The reasons matter more than the diagram, because a decision without a recorded context gets re-litigated by the next person - often you, in six months. The journal is also the best interview preparation: it is a record of your own reasoning, not someone else's summary.</p>
+
+<div class="codeWrap"><pre><code># spaced.py - print the review days for a 21-day study plan
+days = 21
+intervals = (1, 3, 7)
+for d in range(1, days + 1):
+    reviews = [d + i for i in intervals if d + i &lt;= days]
+    print(f"day {d:02d}: study · review on {reviews}")</code></pre></div>
+
+<h3 id="ch0-requirements-first" data-toc>0.4 A Requirements-First Method</h3>
+<p class="topic-desc">Every design starts as an argument about scope. This method makes the argument explicit, numeric and cheap to revise before any architecture exists.</p>
+
+<h4>Start with the user and the job</h4>
+<p>"As a reader I want to save links so I can read them later" is a start, not a specification. Ask who else is affected: support will handle lost saves, billing cares about storage growth, abuse wants rate limits, compliance wants retention and deletion. Identify the core action and the data it creates, and you have the seed of both the API and the schema.</p>
+<p>Write the job in one sentence and the actors in a list. If the list has entries you did not expect - a mobile client with an offline queue, a partner API, an admin tool - those actors will drive requirements you would otherwise discover during implementation.</p>
+
+<h4>Split functional from non-functional, then quantify</h4>
+<p>Functional requirements are verbs: save, list, delete, share. Non-functional requirements are adjectives with numbers: p95 read latency under 200 ms, 99.9% availability, five-minute RPO, two cents per thousand requests. Every non-functional requirement needs a measurement point - is latency measured at the client, at the load balancer, or inside the handler? - and a window. "Fast" is not a requirement. "A number someone can alert on" is.</p>
+<p>If a requirement cannot be measured, either make it measurable or demote it to a goal. Requirements that cannot fail cannot guide a trade-off.</p>
+
+<h4>Scope by subtraction</h4>
+<p>Write the "not doing" list in the same document as the "doing" list. Each exclusion is a future architecture decision record: full-text search is out until the search chapter; social sharing is out until there is a second user; multi-region is out until the latency budget demands it. Exclusions keep the first design small enough to finish and leave a trail for why it was small.</p>
+<p>Identify the hardest constraint early, because it drives the architecture. If the requirement is "durable under region loss", replication topology is the centre of the design. If it is "p95 under 50 ms globally", the edge is. Everything else is then a supporting detail.</p>
+
+<h4>From card to checklist</h4>
+<p>Turn the card into a checklist the design must satisfy: for each requirement, the component that addresses it, the test that proves it, and the number it must hit. A design review then becomes a walk down the checklist instead of an argument about taste.</p>
+
+<div class="codeWrap"><pre><code># requirements-card.yaml - one page, revised at every step
+functional:
+  save:   { in: [url, title?, tags?], out: item_id }
+  list:   { in: [cursor, limit], out: [items, next_cursor] }
+  delete: { in: [item_id], out: 204 }
+nonfunctional:
+  read_latency: { sli: server-side p95, target_ms: 200 }
+  save_latency: { sli: server-side p95, target_ms: 400 }
+  availability: { sli: "successful requests / valid requests", target: "99.9%" }
+  durability:   { sli: "items lost / items saved", target: "&lt;= 1e-8" }</code></pre></div>
+
+<h3 id="ch0-notation" data-toc>0.5 Estimation Notation and Diagram Vocabulary</h3>
+<p class="topic-desc">Estimation is a language: units, rates and percentiles. Diagrams are a language too, and one consistent vocabulary is what makes two designs comparable.</p>
+
+<h4>Units: decimal for networks, binary for memory</h4>
+<p>Networking and storage marketing use decimal: 1 KB = 1,000 bytes, 1 Gbps = 125 MB/s. Memory and filesystems use binary: 1 KiB = 1,024 bytes, so a "10 TB" drive formats to about 9.3 TiB. The 2.4% gap per prefix compounds when you multiply by replicas and retention, but it rarely changes a decision. What changes decisions is the exponent: memorise 1 day is 86,400 seconds (about 10^5), 1 year is about 3.15 x 10^7 seconds, and 1 million requests per day is about 11.6 requests per second.</p>
+
+<h4>Rates, averages and peaks</h4>
+<p>Average QPS is daily work divided by 86,400. Peak QPS is average times a peak factor - typically 2-3 for a business app, 5-10 for consumer traffic with an evening peak, and far higher for flash sales or live events. Provision for peak, and be explicit about whether you are billing for average or peak. The read/write ratio is the other number that shapes everything: it decides whether replicas and caches are optional or structural.</p>
+
+<h4>Percentiles and their traps</h4>
+<p>p50 is the typical request; p95 is the slow user; p99 is the tail that spends your error budget. Averages hide bimodal distributions - a cache hit at 5 ms and a miss at 250 ms average to something no user experiences. With 1,000 requests per second, a p99 of 300 ms means ten requests every second are slow. Percentiles do not average: never take the mean of per-instance p99s, merge the histograms and then compute.</p>
+
+<h4>Diagram vocabulary</h4>
+<p>Use a small, stable set of shapes: client, DNS, CDN, load balancer, API gateway, service, cache, database primary and replica, queue, worker, object store, search index. Label every arrow with what flows through it and whether it is synchronous; a dashed arrow for asynchronous is a convention worth keeping. Most importantly, show where data is <em>written</em>, not just where requests flow. A diagram that shows reads but hides writes is a diagram of half the system.</p>
+
+<div class="tip">If a diagram needs a legend with six custom shapes, it is not communicating. Redraw it at the level the current question needs: a request path, a data ownership map, or a deployment topology - not all three at once.</div>
+
+<div class="codeWrap"><pre><code># estimate.py - the four numbers every design needs
+DAU = 2_000_000
+ACTIONS_PER_USER_PER_DAY = 8
+READS_PER_ACTION = 6          # list views dominate
+SECONDS_PER_DAY = 86_400
+PEAK_FACTOR = 5
+
+avg_qps = DAU * ACTIONS_PER_USER_PER_DAY / SECONDS_PER_DAY
+peak_qps = avg_qps * PEAK_FACTOR
+read_qps = peak_qps * READS_PER_ACTION / (READS_PER_ACTION + 1)
+write_qps = peak_qps / (READS_PER_ACTION + 1)
+print(f"avg {avg_qps:.0f} qps  peak {peak_qps:.0f} qps  r/w {read_qps:.0f}/{write_qps:.0f}")
+# avg 185 qps  peak 926 qps  r/w 794/132</code></pre></div>
+
+<h3 id="ch0-self-assessment" data-toc>0.6 Self-Assessment: Where to Start</h3>
+<p class="topic-desc">The guide targets an expert audience, but "expert" differs by background. A short diagnostic decides which chapters you read and which you treat as reference.</p>
+
+<h4>Three starting profiles</h4>
+<p><strong>Application developer.</strong> Strong on code, APIs and data modelling; weaker on capacity, storage internals and failure. Start at day 1 and read days 2-3 carefully; skim the language chapters and spend the saved time on day 9 and day 13. <strong>Infrastructure or SRE.</strong> Strong on operations, weak on product-facing requirements and consistency trade-offs. Read 0.4, then 1.2-1.6, then jump to day 9 and day 11. <strong>Interview candidate.</strong> Read 0.4-0.5, 1.1-1.6 and 2.5-2.6 first, then day 20, then do the capstone under time pressure.</p>
+
+<h4>The twelve-question diagnostic</h4>
+<p>Score each question 0 if you are unsure, 1 if you can explain it, 2 if you can derive it and defend the number: estimate QPS for 50 million DAU; explain when p99 matters more than the average; describe a cache invalidation strategy and its failure mode; explain replica lag and read-your-writes; make a retry idempotent; distinguish consensus from a quorum; explain queue backpressure; find a sharding hot key; choose a CDN cache key; define RPO and RTO; compute cost per thousand requests; debug a p99 regression with no error-rate change.</p>
+<p>Score 0-4: start at day 1 and read everything. 5-8: start at day 4, skim days 1-3, slow down on storage and networking. 9-12: start at day 9 and use days 1-8 as a checklist. Either way, the exercises matter more than the score - the diagnostic tells you where to spend attention, not what you know.</p>
+
+<h4>Choosing what to skim</h4>
+<p>Skim by your ability to produce numbers and diagrams, not by familiarity with names. If you can derive and defend a number, skip the section. If you can only recognise the term, you will read it quickly and it will feel known - which is the exact failure mode this book is trying to avoid. When in doubt, do the exercise.</p>
+
+<div class="codeWrap"><pre><code>// diagnostic.js - run with: node diagnostic.js
+const answers = [2, 1, 2, 2, 1, 0, 1, 2, 1, 2, 2, 1]; // 0 unsure, 1 explain, 2 derive
+const score = answers.reduce((a, b) => a + b, 0);
+const start =
+  score &lt;= 4 ? "Day 1 - read everything" :
+  score &lt;= 8 ? "Day 4 - skim Days 1-3, focus on storage and networking" :
+               "Day 9 - use Days 1-8 as a checklist, go deep on distributed systems";
+console.log(`score ${score}/24: start at ${start}`);
+// score 17/24: start at Day 9 ...</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch1-what-is-design" data-toc>1 &middot; Day 1: What System Design Actually Is</h2>
+<p class="topic-desc">Day 1 builds the discipline rather than the toolbox: requirements as constraints, estimation as a design instrument, and the vocabulary - scalability, availability, reliability, consistency, durability, cost - that every later chapter assumes.</p>
+
+<h3 id="ch1-feature-to-system" data-toc>1.1 From Feature Idea to System</h3>
+<p class="topic-desc">A feature request is a sentence about user value. A system is a set of components with data, failure modes and a budget. The gap between them is closed by questions, not by picking technology.</p>
+
+<h4>The user story is not the system</h4>
+<p>"As a reader I want to save links so I can read them later" says nothing about duplicate URLs, ordering, offline use, privacy, retention or what happens when two devices save at once. The designer's job is to expand the sentence into actors, actions, data and constraints, and then to decide which parts are in scope. That expansion is not bureaucracy: every question left unasked becomes either a production surprise or an argument during implementation.</p>
+<p>The useful habit is to keep asking "and then what?" after each clause. A link is saved - then what? It appears in a list - sorted how? It is read - does it disappear, or stay? It is deleted - hard or soft? Six questions in, you have a data model and a retention policy, which is more design than most tickets contain.</p>
+
+<h4>Actors, actions and data: the noun/verb pass</h4>
+<p>Take the feature text and underline the nouns and verbs. Nouns become entities or external systems: reader, item, tag, device, article. Verbs become API operations or events: save, list, open, archive, delete, share. For each verb, ask four questions: who may call it, how often, what does it return, and what happens if it fails halfway? The answers produce a draft API and a draft schema at the same time, and a mismatch between them is usually where the design is wrong.</p>
+<p>This pass also surfaces the actors nobody mentioned. An admin needs to see deleted items; a crawler needs to fetch titles; an abuse system needs to rate-limit saves. Each is a requirement with its own access pattern, and each is cheaper to accommodate now than after the schema ships.</p>
+
+<h4>From use cases to components</h4>
+<p>Introduce a component only when a requirement forces it. A cache appears when reads dominate and latency matters. A queue appears when a write can be asynchronous or must survive a consumer outage. A search index appears when queries are not key lookups. A CDN appears when content is static and geographically spread. Each component must name the requirement it serves and the cost it adds - operational, consistency, or both. If it cannot, it is résumé-driven architecture, and it will be the thing you delete in year two.</p>
+<p>The corollary is that the first diagram should be embarrassingly small: a service, a database, and a plan for backups. Small designs are easier to falsify. When the numbers say the database will not hold, you add the cache or the replica with a reason attached, and the diagram becomes a record of decisions rather than a wish list.</p>
+
+<h4>Walk one request end to end</h4>
+<p>Choose the most common request and trace it: client, DNS, TLS, CDN or load balancer, service, cache, database, response. At each hop write the expected latency and note where state is read or written. This single exercise exposes most of the design: which hops are serial, which can be parallel, where a retry would duplicate a write, and which component is on the critical path of every request. Do it before drawing the boxes, and the boxes will be honest.</p>
+
+<div class="codeWrap"><pre><code>POST /v1/items HTTP/1.1
+Host: api.readlater.example
+Authorization: Bearer eyJhbGciOi...
+Content-Type: application/json
+Idempotency-Key: 7f9c2b4e-9a1d-4c2e-8b3f-2d6a0e5c1b77
+
+{"url":"https://example.com/long-read","tags":["distributed-systems"]}
+
+HTTP/1.1 201 Created
+Location: /v1/items/itm_01J8Z9
+Content-Type: application/json
+
+{"id":"itm_01J8Z9","url":"https://example.com/long-read","status":"unread","saved_at":"2026-12-20T10:14:00Z"}</code></pre></div>
+
+<div class="codeWrap"><pre><code># bash - the same request as a client actually sends it
+curl -sS -X POST https://api.readlater.example/v1/items \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 7f9c2b4e-9a1d-4c2e-8b3f-2d6a0e5c1b77" \
+  -d '{"url":"https://example.com/long-read","tags":["distributed-systems"]}'</code></pre></div>
+
+<h3 id="ch1-functional-requirements" data-toc>1.2 Functional Requirements</h3>
+<p class="topic-desc">Functional requirements describe behaviour: what the system does, for whom, under which conditions. They are the contract the rest of the design must satisfy.</p>
+
+<h4>Behaviour, not implementation</h4>
+<p>A bad requirement names a technology: "use Redis for sessions". A good one names observable behaviour: "a saved item is visible to its owner on every device within one second of a successful save". The second can be tested without deciding anything about storage, and it leaves the storage decision open for the trade-off analysis that belongs in the design. Requirements that smuggle in a solution remove options before anyone has priced them.</p>
+<p>The test is simple: can two teams implement the requirement differently and both be correct? If yes, it is a requirement. If no, it is a design decision wearing a requirement's clothes, and it belongs in the architecture decision record.</p>
+
+<h4>Use cases, journeys and edge cases</h4>
+<p>The happy path is one line. The design lives in the edges: saving the same URL twice, deleting an account with saved items, an expired link, an offline mobile client, two devices editing at once, a malformed URL, a 10 MB payload. For each, decide whether the system rejects, merges, queues or compensates. Enumerate these early, because edge cases change the data model more often than scale does - a unique constraint or a soft-delete column is a design decision, not a detail.</p>
+
+<h4>Prioritise: must, should, could, won't</h4>
+<p>MoSCoW gives you a defensible cut line. <strong>Must</strong> means the product is broken without it; <strong>should</strong> means important but shippable later; <strong>could</strong> means nice to have; <strong>won't</strong> means explicitly excluded for now. The "won't" list is the most valuable: it stops scope creep, records intent, and gives the next engineer a reason instead of a mystery. Revisit it at every design review, but only with an argument.</p>
+
+<h4>Make each requirement testable</h4>
+<p>Every functional requirement needs a trigger, an observable outcome and an acceptance criterion. "Users can save links" is not testable; "given a valid URL and an authenticated user, POST /v1/items returns 201 with an id, and GET /v1/items includes that id" is. If you cannot write the test, you cannot tell whether you built the thing - and neither can the person who inherits it.</p>
+
+<div class="codeWrap"><pre><code>Feature: Save a link
+  Scenario: Saving the same URL twice
+    Given the reader has saved "https://example.com/post"
+    When they save "https://example.com/post" again
+    Then the API returns the original item id
+    And the library still shows exactly one item for that URL
+
+  Scenario: Saving while offline on mobile
+    Given the mobile client is offline
+    When the reader saves "https://example.com/queued"
+    Then the client queues the save locally
+    And it is sent when connectivity returns</code></pre></div>
+
+<div class="codeWrap"><pre><code>// acceptance.test.ts - the same requirement as an executable test
+test("duplicate save returns the original id", async () => {
+  const first = await api.save({ url: "https://example.com/post" });
+  const second = await api.save({ url: "https://example.com/post" });
+  expect(second.id).toBe(first.id);
+  expect(await api.list()).toHaveLength(1);
+});</code></pre></div>
+
+<h3 id="ch1-nonfunctional-requirements" data-toc>1.3 Non-Functional Requirements</h3>
+<p class="topic-desc">Non-functional requirements are the numbers that decide whether a correct system is usable, affordable and trustworthy: latency, availability, durability, consistency, cost, security, operability.</p>
+
+<h4>The -ilities, with numbers</h4>
+<p>Enumerate them explicitly: latency at p50, p95 and p99; throughput; availability; durability; consistency; freshness; scalability; cost per request; security and privacy; operability, including mean time to recovery. Each needs a target, a measurement point and a window. "Fast" is not a requirement. "Server-side p95 under 200 ms at 1,000 requests per second over a 28-day window" is - it can be measured, alerted on, and missed.</p>
+<p>Be careful where you measure. Client-side latency includes DNS, TLS, network and rendering; server-side latency excludes them. A 100 ms server target can still be a 900 ms user experience on a slow mobile network. State the point of measurement in the requirement itself.</p>
+
+<h4>SLI, SLO and SLA are three different things</h4>
+<p>The <strong>SLI</strong> is the measured number: the fraction of requests faster than 300 ms, or the fraction that succeeded. The <strong>SLO</strong> is the internal target over a window: 99.9% over 28 days. The <strong>SLA</strong> is the external contract, usually looser and carrying credits: 99.5%. The SLO must be tighter than the SLA, and the gap between target and 100% is the error budget - the amount of unreliability you are allowed to spend on deploys, experiments and risk. Alert on burn rate (how fast the budget is disappearing), not on a raw threshold that fires for every blip.</p>
+
+<h4>Derive NFRs from product and business</h4>
+<p>Ask who is hurt by an extra second, what data loss costs, and what the traffic shape looks like - seasonal peaks, a flash sale, a nightly batch. Regulatory constraints are NFRs too: data residency, retention limits, deletion deadlines, audit logging. Then price them: each additional nine typically multiplies engineering effort and infrastructure cost. A target with no budget is a wish, and the budget conversation is part of the design, not an afterthought.</p>
+
+<h4>Availability math and the cost of nines</h4>
+<p>99.9% is 43 minutes of downtime per month; 99.99% is 4.3 minutes; 99.999% is 26 seconds. Redundancy only helps when failures are independent: two replicas behind the same power feed, the same load balancer or the same certificate authority still fail together. That is why the honest calculation multiplies dependencies and only parallelises genuinely independent paths - and why a single shared database caps the availability of every service that uses it.</p>
+
+<div class="codeWrap"><pre><code># slo.yaml - an SLO as code, one objective per user journey
+service: readlater-api
+objectives:
+  - name: read-availability
+    sli: |
+      sum(rate(http_requests_total{route="/v1/items", code!~"5.."}[5m]))
+      / sum(rate(http_requests_total{route="/v1/items"}[5m]))
+    target: 0.999
+    window: 28d
+    burn_rate_alerts:
+      - { severity: page,   long: 14.4, short: 14.4, window: 1h }  # 2% of budget in 1h
+      - { severity: ticket, long: 6,    short: 6,    window: 6h }</code></pre></div>
+
+<div class="codeWrap"><pre><code># nines.py - what each availability target costs in downtime
+SECONDS_PER_MONTH = 30 * 24 * 3600
+for nines in (3, 4, 5, 6):
+    seconds = SECONDS_PER_MONTH * 10 ** -nines
+    print(f"{nines} nines: {seconds:8.1f}s/month = {seconds / 60:6.1f} min")</code></pre></div>
+
+<h3 id="ch1-estimation" data-toc>1.4 Back-of-the-Envelope Estimation</h3>
+<p class="topic-desc">Estimation exists to reject bad designs early and to size the ones that survive. One significant figure is enough; the mistakes that matter are orders of magnitude, not twenty percent.</p>
+
+<h4>Estimate to decide, not to predict</h4>
+<p>The output of an estimation is a decision: does the working set fit in memory, do we need sharding in year one, is the CDN bill larger than the team, can one primary absorb the writes? Precision is wasted effort; you need the exponent and the direction of error. An estimate that says "about 10^3 QPS, so one database plus a cache" is more useful than a spreadsheet claiming 1,043.7 QPS, because the first tells you what to build and the second invites false confidence.</p>
+
+<h4>The four numbers every design needs</h4>
+<p>Requests per second, split into reads and writes; storage per year; bandwidth; and working-set memory. Derive them from daily active users times actions per user per day, divided by 86,400, then multiply by a peak factor, then by the replication factor. Write every assumption down next to its number - a reader must be able to disagree with an input, not just the output. The read/write ratio then drives the rest: caches and replicas for read-heavy systems, batching and queues for write-heavy ones.</p>
+
+<h4>Powers of ten and the binary trap</h4>
+<p>Memorise a few anchors: one day is about 10^5 seconds, one year about 3.15 x 10^7, one million per day about 11.6 per second. Networking and drive marketing are decimal; memory and filesystems are binary, so a "10 TB" drive holds about 9.3 TiB. The per-prefix error is only 2.4%, which rarely changes a decision - but the exponent does. The classic disaster is confusing bits and bytes: a 1 Gbps link moves 125 MB/s, not 1 GB/s, an 8x error that turns a comfortable design into a saturated one.</p>
+
+<h4>Sanity-check with anchors</h4>
+<p>Keep a small table of known magnitudes: memory access about 100 ns, SSD read about 100 µs, a same-region network round trip about 0.5 ms, a disk fsync 1-10 ms, a cross-continent round trip 150 ms. For capacity: a modern node handles 10^3-10^4 QPS of simple work, a well-provisioned Postgres primary handles 10^4 small writes per second, and a single disk does hundreds of random IOPS. Compare your estimate to the anchor. If it is 100x off, you have a bug in the estimate - or a genuinely unusual design that needs a sharper argument.</p>
+
+<div class="codeWrap"><pre><code># estimate.py - one significant figure is the point
+DAU = 2_000_000
+SAVES_PER_USER_DAY = 0.4
+READS_PER_SAVED_ITEM = 12
+AVG_ITEM_BYTES = 2_000        # metadata only: url, title, tags
+RETENTION_YEARS = 5
+PEAK_FACTOR = 6
+SECONDS = 86_400
+
+writes_day = DAU * SAVES_PER_USER_DAY
+reads_day = writes_day * READS_PER_SAVED_ITEM
+write_qps = writes_day / SECONDS
+read_qps = reads_day / SECONDS
+storage_tb = writes_day * 365 * RETENTION_YEARS * AVG_ITEM_BYTES / 1e12
+
+print(f"writes  avg {write_qps:8.1f} qps  peak {write_qps * PEAK_FACTOR:8.0f}")
+print(f"reads   avg {read_qps:8.1f} qps  peak {read_qps * PEAK_FACTOR:8.0f}")
+print(f"storage {storage_tb:8.2f} TB over {RETENTION_YEARS}y (1 replica)")</code></pre></div>
+
+<h3 id="ch1-scalability-availability" data-toc>1.5 Scalability, Availability and Reliability</h3>
+<p class="topic-desc">These three words are used interchangeably in meetings and mean different things. Separating them changes what you measure and what you promise.</p>
+
+<h4>Definitions that do not collapse</h4>
+<p><strong>Scalability</strong> is how capacity and cost respond to load: the shape of the throughput-versus-cost curve as N grows. A system can be perfectly available and completely unscalable, like a single-threaded script behind a queue. <strong>Availability</strong> is the fraction of time or requests the service is usable: successful responses divided by valid requests. <strong>Reliability</strong> is the probability of correct operation over a period, including under faults - a system can be available and return wrong answers, which is worse than being down. <strong>Durability</strong> is whether acknowledged writes survive: a disk can be available and lose data, and a database can be durable and unavailable.</p>
+
+<h4>Availability composes multiplicatively</h4>
+<p>Serial dependencies multiply: five 99.9% components in a chain give 99.5%, about 3.6 hours of downtime a month. Parallel redundancy inverts: two independent 99.9% paths give 99.9999%. The catch is <em>independent</em>. A shared database, a shared region, a shared certificate authority or a shared deploy pipeline are common-mode failures, and they collapse the parallel paths back into one. When someone claims five nines, ask what is shared upstream.</p>
+
+<h4>Reliability is about failure modes, not uptime</h4>
+<p>List the failures: process crash, host loss, zone loss, region loss, dependency timeout, data corruption, a bad deploy, a traffic surge. For each, state detection, containment and recovery. MTBF and MTTR give availability as MTBF / (MTBF + MTTR) - which means halving recovery time can beat doubling reliability, and is usually cheaper. A service that fails fast and restarts in seconds can be more available than one that never crashes but takes an hour to recover.</p>
+
+<h4>Measure as SLIs, not as feelings</h4>
+<p>Measure request success rate, latency distribution, data freshness and queue age. Add synthetic probes for paths real traffic does not exercise. Measure the user journey, not only the process: five healthy services can still produce a broken checkout. And keep the measurement honest - dashboards that average across tenants hide the one customer whose requests all fail.</p>
+
+<div class="codeWrap"><pre><code># availability.py - serial chains multiply, independent paths invert
+def serial(*parts):
+    p = 1.0
+    for x in parts:
+        p *= x
+    return p
+
+def parallel(*parts):
+    p = 1.0
+    for x in parts:
+        p *= (1 - x)
+    return 1 - p
+
+print(f"three serial 9s:   {serial(0.999, 0.999, 0.999):.6f}")
+print(f"db with a replica: {serial(0.999, 0.999, parallel(0.999, 0.999)):.6f}")
+print(f"two regions:       {parallel(0.999, 0.999):.6f}")</code></pre></div>
+
+<h3 id="ch1-consistency-durability-cost" data-toc>1.6 Consistency, Durability and Cost</h3>
+<p class="topic-desc">Correctness has three dials and a bill. Consistency says what reads see, durability says what survives, and cost decides how much of the first two you can buy.</p>
+
+<h4>Consistency is a spectrum, not a boolean</h4>
+<p>Linearizable is the strongest practical model: every operation appears to happen atomically at some point between its invocation and response, respecting real-time order. It is expensive because it usually requires coordination per operation. Below it sit sequential, causal, read-your-writes, monotonic reads and eventual consistency. Most products need only read-your-writes and monotonic reads <em>per user</em> - the saved item shows up immediately and the list never goes backwards - not global linearizability. Name the guarantee per operation, not per system, because a system that is eventual for view counts and linearizable for payments is both correct and affordable.</p>
+
+<h4>Durability is a budget: fsync, replication, backups</h4>
+<p>Three independent layers: the write must reach stable storage (fsync or a write-ahead log), it must be replicated across failure domains, and it must survive operator error or ransomware (backups, ideally immutable and offsite). Each layer costs latency or money. In Postgres, <code>synchronous_commit</code> decides how many of those layers the commit waits for; in Kafka, <code>acks=all</code> with <code>min.insync.replicas</code>; in Cassandra, the write quorum. The configuration <em>is</em> the durability guarantee - the database does not have one by default.</p>
+
+<h4>Cost is a non-functional requirement</h4>
+<p>Track unit economics: cost per thousand requests, per saved item, per GB-month stored. Cost scales with replicas times retention times egress, and egress is the line item that surprises people - CDN traffic, cross-region replication, NAT gateways. A design that is 10x cheaper can beat one that is 10% faster. If you have tenants, track cost per tenant, or one noisy tenant will silently subsidise itself with your margin.</p>
+
+<h4>Choose per operation, then document it</h4>
+<p>A payment write needs durability plus strong consistency. A view counter can be eventual and lossy. A session read needs read-your-writes but not linearizability. A search index can lag by seconds. Write the choice into the API documentation, because clients build on what you promise, and a promise you did not make is still a promise they will assume.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL: replica lag breaks read-your-writes right after COMMIT
+-- session A (primary)
+INSERT INTO items (id, owner_id, url) VALUES ('itm_1', 42, 'https://example.com/a');
+COMMIT;
+
+-- session B (replica, ~200 ms behind)
+SELECT * FROM items WHERE id = 'itm_1';   -- 0 rows: read-your-writes violated
+
+-- Fix 1: route that user's reads to the primary for N seconds after a write.
+-- Fix 2: wait for the replica to catch up using the WAL position.
+SELECT pg_current_wal_lsn();              -- on the primary: e.g. 0/16B6C50
+SELECT pg_last_wal_replay_lsn() >= '0/16B6C50';  -- on the replica: true when caught up</code></pre></div>
+
+<div class="codeWrap"><pre><code># Kafka producer - durability is a setting, not a property of the broker
+acks=all
+enable.idempotence=true
+retries=2147483647
+min.insync.replicas=2</code></pre></div>
+
+<h3 id="ch1-read-later" data-toc>1.7 A First Pass: Design a Read-Later Service</h3>
+<p class="topic-desc">Everything in this chapter applied once: requirements, numbers, API, data model, a high-level design and the bottlenecks that decide what to build next.</p>
+
+<h4>Requirements and scope</h4>
+<p>Functional: save a URL with an optional title and tags; list saved items newest first; mark an item read or unread; delete an item. Non-functional: p95 read under 200 ms, p95 save under 400 ms, 99.9% availability, acknowledged saves durable, five-year retention, and reads that stay fast for users far from the primary region. Out of scope for the first pass: full-text search, recommendations, social sharing, and extracting article bodies - each would change the storage and processing story by an order of magnitude.</p>
+
+<h4>Estimation</h4>
+<p>Two million monthly and 200,000 daily users, 0.4 saves per user per day, 12 reads per save: about 800,000 writes and 9.6 million reads per day, which is roughly 9 and 111 QPS on average. With a peak factor of six, provision for about 56 write and 667 read QPS. At 2 KB of metadata per item retained five years, storage is about 3 TB per replica. The read/write ratio of roughly 12:1 is the design driver: cache and read replicas pay for themselves immediately. If article bodies at 200 KB were in scope, storage would grow a hundredfold - a good reminder that scope decisions are capacity decisions.</p>
+
+<h4>API and data model</h4>
+<p>Keep the API resource-oriented and idempotent where a retry is likely: <code>POST /v1/items</code> with an idempotency key, <code>GET /v1/items?cursor=</code>, <code>PATCH /v1/items/{id}</code>, <code>DELETE /v1/items/{id}</code>. The schema is one table plus a tag table if tags need to be queried. The unique constraint on (owner, normalised URL) is what makes duplicate saves a database guarantee rather than a race in application code, and keyset pagination keeps the list query O(page) instead of O(offset).</p>
+
+<h4>High-level design and what breaks first</h4>
+<p>Client to CDN for static assets, to a load balancer, to stateless API instances, to a cache for per-user lists, to a Postgres primary with two read replicas; an async worker fetches titles and checks links, fed by a queue; article bodies, when added, go to object storage. The first bottleneck is database reads - fix with replicas and a cache before sharding anything. Then list pagination, then a hot user whose list is huge, then duplicate saves, then cross-region latency. The first failure mode to plan for is cache loss: when the cache disappears, the database must not receive the full traffic, so bound concurrency and shed load. The second is replica lag: a user who just saved must read from the primary, or see their own write vanish.</p>
+
+<div class="codeWrap"><pre><code>CREATE TABLE items (
+  id          text PRIMARY KEY,
+  owner_id    bigint NOT NULL,
+  url         text NOT NULL,
+  norm_url    text NOT NULL,
+  title       text,
+  status      text NOT NULL DEFAULT 'unread' CHECK (status IN ('unread','read','archived')),
+  saved_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (owner_id, norm_url)
+);
+CREATE INDEX items_owner_saved ON items (owner_id, saved_at DESC);
+
+-- keyset pagination: O(1) per page, unlike OFFSET
+SELECT id, url, title, status, saved_at
+FROM items
+WHERE owner_id = $1 AND (saved_at, id) &lt; ($2, $3)
+ORDER BY saved_at DESC, id DESC
+LIMIT 20;</code></pre></div>
+
+<div class="codeWrap"><pre><code># save_item: idempotent by unique constraint, not by check-then-insert
+def save_item(conn, owner_id, url, title=None):
+    norm = normalize(url)          # lowercase host, strip tracking params
+    with conn.cursor() as cur:
+        cur.execute("""
+            INSERT INTO items (id, owner_id, url, norm_url, title)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (owner_id, norm_url)
+            DO UPDATE SET title = COALESCE(EXCLUDED.title, items.title)
+            RETURNING id, (xmax = 0) AS inserted
+        """, (new_id(), owner_id, url, norm, title))
+        return cur.fetchone()</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch2-scalability" data-toc>2 &middot; Day 2: Scalability and Performance</h2>
+<p class="topic-desc">Day 2 is the scaling toolbox and its limits: add capacity vertically or horizontally, keep the request path stateless, balance traffic honestly, cache what is hot, and measure performance as a budget in percentiles rather than an average.</p>
+
+<h3 id="ch2-vertical-horizontal" data-toc>2.1 Vertical and Horizontal Scaling</h3>
+<p class="topic-desc">Scaling up buys time with money; scaling out buys capacity with complexity. Knowing which lever you are pulling - and what it costs at 10x - separates a capacity plan from a panic.</p>
+
+<h4>Vertical scaling: bigger, simpler, with a ceiling</h4>
+<p>Vertical scaling means more CPU, memory, IOPS and network on one node. It requires no code change, introduces no distributed state and no new failure modes, and it is often the right first move - especially for a database, where one large primary with good disks beats a badly sharded cluster for years. The limits are real: hardware has a ceiling, price grows superlinearly at the top of the range, the node remains a single point of failure, and resizing means a restart or a failover. Vertical scaling buys time; it does not buy fault tolerance.</p>
+
+<h4>Horizontal scaling: more nodes, more coordination</h4>
+<p>Horizontal scaling adds instances behind a load balancer. For the application tier it requires statelessness or shared state; for the data tier it requires replication, and eventually sharding. The cost curve is roughly linear until coordination, cross-shard queries or hot keys appear - after which it is worse than linear: more nodes can mean lower throughput per dollar. The network becomes a dependency on every request, and partial failure becomes a normal state rather than an exception.</p>
+
+<h4>The shared database bottleneck</h4>
+<p>The classic failure: a stateless app tier scales beautifully to fifty instances and then all of them hammer one primary. The symptoms are unmistakable - app CPU low, database CPU pinned, connection pool exhausted, p99 rising with load while throughput is flat. Fixes in order of commitment: indexes and query plans, then caching, then read replicas, then partitioning, then sharding. Each step is a larger architectural commitment, and sharding before exhausting the first four is how teams buy a decade of complexity to solve a year-one problem.</p>
+
+<h4>A decision rule</h4>
+<p>Scale up while cost per unit of capacity is falling and downtime is acceptable. Scale out when you need fault tolerance, when you hit the hardware ceiling, or when one workload no longer fits on one node. Most healthy systems are hybrids: a large primary database scaled vertically, a stateless application tier scaled horizontally, and storage partitioned only when it must be. Autoscaling does not remove the need for this reasoning - it just automates the horizontal part and hides its cost in a bill.</p>
+
+<div class="codeWrap"><pre><code>apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: readlater-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: readlater-api
+  minReplicas: 4
+  maxReplicas: 60
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 65 }
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{ type: Percent, value: 100, periodSeconds: 30 }]
+    scaleDown:
+      stabilizationWindowSeconds: 600   # do not flap after a spike
+      policies: [{ type: Pods, value: 2, periodSeconds: 60 }]</code></pre></div>
+
+<div class="codeWrap"><pre><code># bash - vertical first: size the JVM to the container, then measure
+docker run --cpus=8 --memory=16g \
+  -e JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+UseZGC" \
+  readlater-api:1.4</code></pre></div>
+
+<h3 id="ch2-statelessness" data-toc>2.2 Statelessness and Session State</h3>
+<p class="topic-desc">A stateless service is not a service without data; it is one where no request depends on what a previous request left in this process's memory. That property is what makes horizontal scaling, rolling deploys and autoscaling safe.</p>
+
+<h4>What statelessness actually means</h4>
+<p>Request-scoped state in memory is fine: parse, compute, respond, discard. What breaks scaling is cross-request state pinned to an instance - sessions, coherent in-memory caches, uploaded temp files, rate-limit counters, WebSocket connection registries, scheduled jobs that must run exactly once. The practical test: kill the instance mid-traffic. If nothing breaks beyond requests that get retried, you are stateless enough. If a user is logged out, an upload is lost or a job stops, that piece of state needs a home outside the process.</p>
+
+<h4>Session strategies and their costs</h4>
+<p><strong>Sticky sessions</strong> are cheap and require no new dependency, but they skew load, lose sessions on deploy or failure, and make autoscaling uneven. <strong>A centralised session store</strong> (Redis, a database) lets any instance serve any request at the cost of one network hop and one more dependency. <strong>Signed tokens</strong> (a JWT or a MACed cookie) need no lookup, but revocation is hard and the token grows with the claims - keep an opaque session id with a server-side lookup when revocation matters. The common hybrid: a short-lived signed access token plus a revocable refresh session.</p>
+
+<h4>Shared state is not free state</h4>
+<p>Moving state to Redis does not delete the problem; it moves the consistency problem. Cache eviction can silently log users out, Redis failover can lose recent writes, and counters need atomic operations to avoid lost updates. Decide durability per piece of state: a cart needs it, a rate-limit counter can lose a second, a session can usually tolerate a re-login. That decision is a design choice, not an infrastructure detail.</p>
+
+<h4>The usual leaks</h4>
+<p>Local file uploads - use object storage with presigned URLs. A cron job in every replica - use a leader election or an external scheduler. WebSocket rooms - use a pub/sub registry so any node can reach any connection. In-memory caches - fine if they only affect performance, dangerous if correctness depends on them being coherent. Local rate limits - fine as a first line, wrong as the only line.</p>
+
+<div class="codeWrap"><pre><code>// app.js - session state lives in Redis, not in the process
+import express from "express";
+import session from "express-session";
+import { RedisStore } from "connect-redis";
+import { createClient } from "redis";
+
+const redis = createClient({ url: process.env.REDIS_URL });
+await redis.connect();
+
+const app = express();
+app.set("trust proxy", 1);
+app.use(session({
+  name: "rl.sid",
+  secret: process.env.SESSION_SECRET,
+  store: new RedisStore({ client: redis, prefix: "sess:" }),
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: true, sameSite: "lax", maxAge: 7 * 24 * 3600 * 1000 },
+}));
+
+app.get("/me", (req, res) => res.json({ user: req.session.userId ?? null }));</code></pre></div>
+
+<div class="codeWrap"><pre><code>CREATE TABLE sessions (
+  id          uuid PRIMARY KEY,
+  user_id     bigint NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  last_seen   timestamptz NOT NULL DEFAULT now(),
+  revoked_at  timestamptz
+);
+CREATE INDEX sessions_user ON sessions (user_id) WHERE revoked_at IS NULL;
+
+-- revoke everywhere after a password change
+UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL;</code></pre></div>
+
+<h3 id="ch2-load-balancing" data-toc>2.3 Load Balancing Fundamentals</h3>
+<p class="topic-desc">A load balancer is where capacity, failure detection and traffic policy meet. It is also the easiest place to hide a single point of failure behind a healthy-looking dashboard.</p>
+
+<h4>Where the load balancer sits: DNS, L4, L7</h4>
+<p><strong>DNS</strong> is the coarsest layer: it routes by name, often by geography, and is bounded by TTLs and resolver caching - fine for region selection, useless for per-request decisions. <strong>L4</strong> balances TCP or UDP flows: fast, protocol-agnostic, able to preserve the client address, but blind to HTTP. <strong>L7</strong> understands HTTP: path and host routing, retries, TLS termination, header policy - more CPU and more places for policy to go wrong. Real systems stack them: anycast or DNS to a region, an L4 front for the network edge, an L7 ingress for routing, then a service mesh for per-service policy.</p>
+
+<h4>Algorithms and when each fails</h4>
+<p><strong>Round robin</strong> assumes homogeneous requests; it fails with long-lived connections or uneven cost. <strong>Least connections</strong> tracks in-flight work and does better with variable durations, but is blind to how expensive each connection is. <strong>Power of two choices</strong> - pick two at random, take the less loaded - gets most of the benefit with almost no state and is a strong default. <strong>Consistent hashing</strong> gives cache affinity at the cost of hot spots when keys skew. <strong>Latency-aware</strong> algorithms adapt to slow nodes but can oscillate and amplify a slow dependency. The core insight: balancing requests is not balancing work. If one endpoint is 100x heavier, connection-count balancing still overloads it.</p>
+
+<h4>Health checks: active, passive, and the gray failure</h4>
+<p>Active probes (a request every few seconds, eject after two failures) catch hard failures. Passive checks - outlier ejection on 5xx ratios, timeouts or latency - catch what a probe cannot. The common case is the <em>gray failure</em>: the node answers its health endpoint with 200 while its database pool is exhausted and real requests are timing out. Keep readiness (remove from the balancer), liveness (restart) and startup (do not kill a slow boot) separate, and use consecutive thresholds plus ejection backoff to avoid flapping.</p>
+
+<h4>Connection handling: draining, slow start, retries</h4>
+<p>On deploy, stop accepting, let in-flight requests finish (SIGTERM plus a grace period), then exit - otherwise every rollout drops live requests. Slow start ramps a new node in gradually so it does not stampede a cold cache. Retries belong at the balancer only when the request is idempotent and the retry budget is bounded: retrying a POST can double-charge a customer. Timeouts must be shorter than the caller's, and jittered to avoid synchronised retry waves.</p>
+
+<div class="codeWrap"><pre><code># nginx.conf - L7 balancing with passive health checks
+upstream readlater_api {
+    least_conn;
+    server 10.0.1.11:8080 max_fails=3 fail_timeout=10s;
+    server 10.0.1.12:8080 max_fails=3 fail_timeout=10s;
+    server 10.0.1.13:8080 backup;          # used only when the others are down
+    keepalive 64;
+}
+
+server {
+    listen 443 ssl;
+    location /api/ {
+        proxy_pass http://readlater_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream error timeout http_502;
+        proxy_next_upstream_tries 2;
+    }
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># haproxy.cfg - L4 front for the database, with real TCP checks
+listen postgres_primary
+    bind *:5432
+    mode tcp
+    option tcp-check
+    balance leastconn
+    server pg1 10.0.2.10:5432 check</code></pre></div>
+
+<h3 id="ch2-caching" data-toc>2.4 Caching Fundamentals</h3>
+<p class="topic-desc">Caching is the highest-leverage and most dangerous optimisation in system design: it turns a request into a memory read, and every stale byte, evicted key and cold start becomes a correctness or availability question.</p>
+
+<h4>Why caches work: locality and the power law</h4>
+<p>Traffic is rarely uniform. Popular items dominate - a Zipf-like distribution where a small head serves most requests - so a cache sized for the head is worth far more than one sized for the tail. Workloads that are genuinely uniform, or adversarial, get little benefit; scan-heavy workloads actively pollute the cache with cold data. Measure hit rate by request and by bytes: a 95% request hit rate can still miss 60% of the bytes if the misses are the big objects.</p>
+
+<h4>Patterns: cache-aside, read-through, write-through, write-behind</h4>
+<p><strong>Cache-aside</strong>: the application reads the cache, and on a miss reads the database and fills it. Simple, and the application owns invalidation; a miss costs three hops. <strong>Read-through</strong> is the same shape with the fill handled by the cache library. <strong>Write-through</strong> writes cache and database synchronously: fresh reads, slower writes. <strong>Write-behind</strong> writes the cache and flushes asynchronously: fastest writes, with a real chance of losing data if the cache dies. <strong>Refresh-ahead</strong> recomputes hot keys before they expire. Choose by read/write ratio and staleness tolerance - a read-later list can tolerate seconds of staleness, an account balance cannot.</p>
+
+<h4>Invalidation and TTLs</h4>
+<p>A TTL is a bet on how stale data is allowed to be. Event-based invalidation is precise but must be transactional with the write, or it loses events - the outbox pattern exists exactly for this. Versioned keys (<code>item:42:v7</code>) turn invalidation into an atomic pointer swap and make rollback trivial. Negative caching protects the database from repeated misses on nonexistent rows, but keep it short. Namespacing keys by deploy version lets you flush a whole generation without a scan.</p>
+
+<h4>The three classic failure modes</h4>
+<p><strong>Stampede</strong> (thundering herd): a hot key expires and N requests hit the database at once. Fix with single-flight or a mutex, probabilistic early expiry, or jittered TTLs. <strong>Penetration</strong>: requests for keys that do not exist always miss. Fix with negative caching, a Bloom filter, or input validation. <strong>Avalanche</strong>: many keys expire together, or the cache itself dies, and the database takes the entire load. Fix with TTL jitter, cache warming, a circuit breaker, bounded concurrency and a load-shedding plan. The meta-lesson: a cache is a dependency, and the design must specify what happens when it is gone.</p>
+
+<div class="codeWrap"><pre><code># cache_aside.py - one fetch per key even under a stampede
+import json, time, redis
+r = redis.Redis(decode_responses=True)
+
+def get_item(item_id: str, tries: int = 20):
+    key = f"item:{item_id}"
+    for _ in range(tries):
+        cached = r.get(key)
+        if cached:
+            return json.loads(cached)
+        if r.set(f"lock:{key}", "1", nx=True, ex=5):   # this caller fills
+            try:
+                row = db.fetch_item(item_id)
+                r.set(key, json.dumps(row), ex=300)
+                return row
+            finally:
+                r.delete(f"lock:{key}")
+        time.sleep(0.05)                              # another caller is filling
+    return db.fetch_item(item_id)                     # give up waiting, read source</code></pre></div>
+
+<div class="codeWrap"><pre><code># bash - inspect what is actually hot before tuning anything
+redis-cli --hotkeys            # needs an LFU maxmemory-policy
+redis-cli info stats | grep keyspace
+redis-cli ttl item:42
+redis-cli set item:42 '{"id":42}' EX 300</code></pre></div>
+
+<h3 id="ch2-latency-throughput" data-toc>2.5 Latency versus Throughput</h3>
+<p class="topic-desc">Latency is the time one request takes; throughput is how many finish per second. They are coupled by queueing - which is why a system that is fast at low load can be unusable at 80% utilisation.</p>
+
+<h4>Definitions and where they live</h4>
+<p><strong>Latency</strong> is per-request duration, measured client-side (includes network and queueing) or server-side (excludes network). <strong>Throughput</strong> is completions per second, bounded by the slowest resource: service time times parallelism. <strong>Goodput</strong> counts only useful completions, excluding errors and retries - the number that matters when a retry storm inflates throughput. A batch job can have enormous throughput and terrible latency; a chat message can have excellent latency and modest throughput. Always say which one a number refers to.</p>
+
+<h4>Percentiles and why averages lie</h4>
+<p>The mean is dominated by volume: a 1% slow cohort can be invisible in the average and be exactly the users who churn. Report p50, p95, p99, p99.9 and the max, each with its sample count. Watch for bimodal distributions - cache hit versus miss - which an average flattens into a value no user experiences. Percentiles do not compose: never average per-instance p99s; merge the histograms first, then compute.</p>
+
+<h4>The latency budget</h4>
+<p>Every request has a deadline. Split it: client and network, load balancer, service CPU, cache, database, serialisation, and headroom. If one dependency's p99 eats half the budget, you have a design problem, not a tuning problem. Timeouts should follow the budget - a uniform 30-second default is how a slow dependency turns into a thread-pool exhaustion incident. Give each hop a timeout smaller than its caller's, and give the whole request a deadline that propagates.</p>
+
+<h4>Coordinated omission</h4>
+<p>A load generator that waits for a response before sending the next request hides the queueing real users experience: it never sends the requests that would have arrived while the system was stalled. Closed-loop tests therefore under-report latency at saturation. Use open-loop, constant-arrival-rate generators, measure from the intended send time, and be suspicious when p99 looks good at high load - the generator may be lying to you.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL: latency percentiles from a request log, per route
+SELECT route,
+       count(*)                                                AS requests,
+       percentile_cont(0.50) WITHIN GROUP (ORDER BY latency_ms) AS p50,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95,
+       percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms) AS p99,
+       max(latency_ms)                                         AS worst
+FROM request_log
+WHERE ts >= now() - interval '1 hour'
+GROUP BY route
+HAVING count(*) > 100
+ORDER BY p99 DESC;</code></pre></div>
+
+<div class="codeWrap"><pre><code># merge per-instance histograms before computing percentiles - never average p99s
+import numpy as np
+merged = np.concatenate([inst_a, inst_b, inst_c])
+print({q: round(float(np.percentile(merged, q)), 1) for q in (50, 95, 99, 99.9)})</code></pre></div>
+
+<h3 id="ch2-littles-law" data-toc>2.6 Little's Law and Queueing Intuition</h3>
+<p class="topic-desc">Little's law converts between concurrency, throughput and latency with no assumptions about distributions. Queueing theory adds the one thing it cannot tell you: how latency explodes as utilisation approaches one.</p>
+
+<h4>L = lambda W and what each term means</h4>
+<p>L is the average number in the system (in flight plus queued), lambda is the arrival and completion rate, and W is the average time in the system. It is exact for any stable system and independent of units. Given 1,000 requests per second and 120 ms average latency, L = 120 concurrent requests - that is your thread, connection and memory budget. Given a pool of 50 and 500 requests per second, W = 100 ms. It also explains the fundamental tension: to get high throughput at low latency you need enough concurrency to cover the work, and no more.</p>
+
+<h4>Utilisation and the hockey stick</h4>
+<p>For one server, utilisation rho = lambda / mu (arrival rate over service rate) and queue wait grows roughly as rho / (1 - rho). At 50% utilisation the wait is about one service time; at 80% it is four; at 90% nine; at 95% nineteen. That is why 70% is a common capacity target: it leaves room for bursts, retries and a slow node. Adding servers helps until the next shared bottleneck - the database, a lock, a single hot key - reaches 100%, at which point more app servers only make the queue longer.</p>
+
+<h4>Variability is the enemy</h4>
+<p>M/M/1 assumes exponential arrivals and service times. Real systems have heavier tails: a few two-second requests dominate the queue behind them. Reducing variability - timeouts, request-size limits, isolation pools, avoiding synchronous fan-out - is often worth more than adding capacity. Kingman's approximation says wait is proportional to (rho/(1-rho)) times (ca^2 + cs^2)/2 times service time: halve either variance term and the wait halves. That is the mathematical case for bulkheads and queue-per-tenant.</p>
+
+<h4>Worked examples: pool sizing and queue age</h4>
+<p>An HTTP service at 800 requests per second and 150 ms p99 needs 120 in flight, and with 30% headroom about 156 slots. A queue consuming 2,000 messages per second at 15 ms each needs 30 concurrent consumers; if consumer p99 is 300 ms, L = 600 and you need 600 slots or the backlog grows. Backlog age - depth divided by drain rate - is a better autoscaling signal than depth, because it reflects how long the next item will wait.</p>
+
+<div class="codeWrap"><pre><code># mm1.py - measured time in system as utilisation approaches 1
+import random
+
+def simulate(lam, mu, n=100_000):
+    """Mean time in system (wait + service) for an M/M/1 queue."""
+    rng = random.Random(42)
+    t, free_at, total = 0.0, 0.0, 0.0
+    for _ in range(n):
+        t += rng.expovariate(lam)                    # arrival
+        service = rng.expovariate(mu)
+        start = max(t, free_at)                      # wait if the server is busy
+        total += (start + service) - t
+        free_at = start + service
+    return total / n
+
+for rho in (0.5, 0.8, 0.9, 0.95):
+    mu = 100
+    print(f"rho={rho:.2f}  mean time in system = {simulate(rho * mu, mu) * 1000:7.1f} ms")</code></pre></div>
+
+<div class="codeWrap"><pre><code># littles.py - the three numbers are one equation: L = lambda * W
+def pool_size(rps, latency_ms, headroom=1.3):
+    return round(rps * latency_ms / 1000 * headroom)
+
+print(pool_size(800, 150))       # 156 slots at 800 rps and 150 ms p99
+print(pool_size(800, 150, 1.0))  # 120 - the theoretical minimum</code></pre></div>
+
+<h3 id="ch2-load-testing" data-toc>2.7 Load Testing: Load, Stress, Soak and Spike</h3>
+<p class="topic-desc">A load test is an experiment with a hypothesis. The four standard shapes answer four different questions, and most teams run only the flattering one.</p>
+
+<h4>The four shapes and what each finds</h4>
+<p>A <strong>load test</strong> runs expected peak for a sustained period and answers whether the SLO holds at peak - your baseline capacity. A <strong>stress test</strong> ramps until failure and finds the knee: where throughput stops rising while latency climbs, and how the system fails - graceful degradation, or collapse. A <strong>soak test</strong> runs 60-80% load for hours or days and catches what short tests cannot: leaks, connection exhaustion, disk fill, log growth, GC drift, certificate expiry. A <strong>spike test</strong> jumps 5-10x instantly and exercises autoscaling, queue backlog, cold caches, thundering herds and the protection mechanisms that are supposed to save you.</p>
+
+<h4>A load test models traffic, not just volume</h4>
+<p>Model the request mix with weights, payload sizes, think time, cache-hit distribution and user journeys (login, browse, save), and reuse connections the way real clients do. A test that hammers one endpoint with tiny payloads measures that endpoint, not the system. Derive the mix from production logs or traces, and replay sanitised traffic when you can. Keep the scenario in version control next to the code it tests, so a baseline is comparable across commits.</p>
+
+<h4>Metrics to read, not just the RPS graph</h4>
+<p>Read p99 and error rate at the SLO boundary; saturation of every resource (CPU, memory, database connections, pool waits, queue depth, disk IOPS); garbage-collection pauses; retries - a retry storm can masquerade as capacity; and in-flight requests. The interesting moment is the knee: throughput flat while latency climbs and errors begin. Record the load level of the knee, because that is your real capacity, not the number in the marketing deck.</p>
+
+<h4>Running tests safely</h4>
+<p>Never test production without a budget and an abort plan. Isolate the environment but keep it representative: same instance types, same database size, same network path. Ramp gradually, hold, then ramp down; keep raw results; compare against a recorded baseline. Coordinate with on-call, cap the generator, and stop on error-budget burn. Stress tests belong in a disposable environment, because the goal is to break something and you will succeed.</p>
+
+<div class="codeWrap"><pre><code>// k6 run load-test.js - ramp to expected peak, hold, then stress and recover
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+export const options = {
+  scenarios: {
+    peak: {
+      executor: 'ramping-arrival-rate',
+      startRate: 50, timeUnit: '1s',
+      preAllocatedVUs: 200, maxVUs: 2000,
+      stages: [
+        { target: 200, duration: '2m' },   // ramp
+        { target: 200, duration: '20m' },  // hold at expected peak
+        { target: 800, duration: '3m' },   // stress: find the knee
+        { target: 800, duration: '5m' },
+        { target: 0,   duration: '1m' },   // recover
+      ],
+    },
+  },
+  thresholds: {
+    http_req_failed: ['rate&lt;0.01'],                // under 1% errors
+    'http_req_duration{kind:list}': ['p(99)&lt;300'], // under 300 ms p99
+  },
+};
+
+export default function () {
+  const list = http.get('https://staging.readlater.example/v1/items?limit=20');
+  check(list, { 'list 200': (r) => r.status === 200 });
+
+  const saved = http.post('https://staging.readlater.example/v1/items', JSON.stringify({
+    url: `https://example.com/post/${__VU}-${__ITER}`,
+  }), { headers: { 'Content-Type': 'application/json' } });
+  check(saved, { 'save 201': (r) => r.status === 201 });
+
+  sleep(1);  // think time: without it you test a machine, not a user
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># bash - a quick knee-finding run before you write the real test
+hey -z 60s -c 200 -q 20 https://staging.readlater.example/v1/items
+# -c 200 concurrent workers, -q 20 requests per worker per second (open-ish loop)</code></pre></div>
+</section>
+
+

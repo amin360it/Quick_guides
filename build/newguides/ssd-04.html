@@ -1,0 +1,1141 @@
+<section class="chapter">
+<h2 id="ch7-url-shortener" data-toc>7 &middot; Day 7: Review Project - URL Shortener</h2>
+<p class="topic-desc">A URL shortener is the smallest system that still contains every interesting problem: a read-dominated hot path, a writable mapping store, key generation without collisions, caching with correctness constraints, an analytics firehose and an adversary who wants to use your domain to phish. This chapter designs it end to end and keeps the arithmetic honest.</p>
+
+<h3 id="ch7-requirements" data-toc>7.1 Requirements and Scope</h3>
+<p class="topic-desc">Separate what the product must do from what the system must be worth doing it, and write both down before drawing anything.</p>
+
+<h4>Functional requirements, ranked</h4>
+<p>The system does three things: it turns a long URL into a short one, it resolves a short one into a redirect, and it reports what happened. Rank them, because the ranking is the availability policy. <strong>Redirect</strong> is the product: a link that has already been pasted into an email, printed on a poster or embedded in a QR code cannot be retried by its reader, so it gets the tightest SLO and the fewest dependencies. <strong>Creation</strong> is interactive: a failed request can be retried by a human, so it is allowed to be slower and to touch more systems - abuse screening, key allocation, the primary database. <strong>Analytics</strong> is asynchronous: a lost click is a number that is slightly wrong, not a broken link, and it must never be able to fail a redirect.</p>
+<p>On top of that core sit the features that turn a toy into a product: custom aliases, expiry, deletion, per-link statistics, API keys and quotas. Each one is a correctness constraint rather than just a field. An alias is a second namespace with its own collision rules and its own reserved words. An expiry date is a promise that the mapping stops working at an instant - including in every cache and browser that has ever stored it. Deletion is not removal: it is a tombstone plus a cache purge plus a policy about whether the code can ever be reused.</p>
+
+<h4>Non-functional requirements as budgets</h4>
+<p>Adjectives are useless here; every non-functional requirement must be a number with a measurement point attached. A defensible starting set for a public shortener:</p>
+<table>
+<tr><th>Property</th><th>Budget</th><th>Why this number</th></tr>
+<tr><td>Redirect availability</td><td>99.99% (~52 min/year)</td><td>The link is the product; a shared link has no fallback.</td></tr>
+<tr><td>Redirect latency</td><td>p99 20 ms at the edge, 50 ms at origin</td><td>Users notice redirect stalls; edge hits should be single-digit ms.</td></tr>
+<tr><td>Management API</td><td>99.9%, p99 300 ms</td><td>Creation is retryable and touches more systems.</td></tr>
+<tr><td>Read:write ratio</td><td>100:1 to 1000:1</td><td>Drives every caching and replication decision.</td></tr>
+<tr><td>Durability of mappings</td><td>RPO 0 once acknowledged</td><td>A lost mapping breaks links forever; it is not a cache.</td></tr>
+<tr><td>Analytics delivery</td><td>RPO 1 minute, 1% loss acceptable</td><td>Counting clicks is not a financial transaction; sample if needed.</td></tr>
+<tr><td>Consistency</td><td>Read-your-writes after create; delete visible within 60 s</td><td>Users test a link immediately after making it.</td></tr>
+</table>
+<p>Note what is deliberately <em>not</em> required: linearizability across regions for redirects, exactly-once analytics, or strong consistency for counters. Each of those would multiply cost for a guarantee nobody can observe in this product.</p>
+
+<h4>Scope: what this version leaves out</h4>
+<p>Scope is a design decision, not an apology. This version has no link editing, no real-time dashboards, no QR codes, no link-in-bio pages, no team RBAC and no custom domains. Editing is excluded first because a short link is an embedded contract - someone else's page now depends on where it points - so changing it silently is a feature that needs audit, versioning and cache invalidation, not a text field. Custom domains are excluded because each domain needs DNS ownership proof, a certificate lifecycle and its own abuse reputation; they are a product of their own. Naming the cost of adding each one later is the useful part of the exercise: custom domains are a week of work, link editing is a quarter plus an incident review.</p>
+
+<h4>The questions that change the design</h4>
+<p>Before committing, ask the questions whose answers fork the architecture. Is anonymous creation allowed? If yes, abuse controls dominate the design and the write path needs captcha, quotas and a quarantine path. Are custom aliases required? That adds a second namespace and a conflict response. What is the default retention - five years, or forever? Retention decides whether storage is a rounding error or the largest line item. Do clicks need unique visitors, or only hit counts? Unique visitors force you to keep per-visitor identifiers, which changes the privacy story and the analytics schema. Is the service single-region or global? Global redirects are easy with replicas; global <em>writes</em> force a decision about key allocation and conflict handling that a single-region design never faces. Write the answers down; they are the assumptions every later section is judged against.</p>
+
+<div class="codeWrap"><pre><code>POST /api/v1/urls HTTP/1.1
+Host: api.sho.rt
+Authorization: Bearer eyJhbGciOi...
+Idempotency-Key: 5b1c2a8e-7f3d-4a6e-9c2b-1e0d9a7f6c55
+Content-Type: application/json
+
+{"long_url":"https://example.com/pricing?utm_source=newsletter",
+ "custom_alias":"spring-sale","expires_at":"2026-06-01T00:00:00Z"}
+
+HTTP/1.1 201 Created
+Location: https://api.sho.rt/api/v1/urls/spring-sale
+Content-Type: application/json
+
+{"code":"spring-sale","short_url":"https://sho.rt/spring-sale",
+ "long_url":"https://example.com/pricing?utm_source=newsletter",
+ "created_at":"2026-05-01T09:14:02Z","expires_at":"2026-06-01T00:00:00Z"}</code></pre></div>
+
+<h3 id="ch7-capacity" data-toc>7.2 Capacity Estimation</h3>
+<p class="topic-desc">Estimation is not about predicting the future; it is about knowing which resource runs out first and which one is a rounding error.</p>
+
+<h4>Assumptions you can defend</h4>
+<p>Every estimate is a chain of assumptions, so state them where they can be argued with. The scenario used throughout this chapter: ten million new short links per day, one billion redirects per day - a 100:1 read/write ratio, conservative for a mature shortener - five years of retention, and a 4x peak factor over the daily average for the redirect path (diurnal traffic plus a campaign spike). A mapping row is about 700 bytes including the code, the long URL, timestamps and the index overhead; the average key is hit fifty times per day. These are deliberately round numbers. The point is the shape of the result and the sensitivity to each assumption, not the third significant figure.</p>
+
+<table>
+<tr><th>Quantity</th><th>Assumption</th><th>Immediate consequence</th></tr>
+<tr><td>New links</td><td>10M/day</td><td>116/s average, ~460/s at peak</td></tr>
+<tr><td>Redirects</td><td>1B/day</td><td>11.6k/s average, ~46k/s at peak</td></tr>
+<tr><td>Retention</td><td>5 years</td><td>18.25B rows over the period</td></tr>
+<tr><td>Row size</td><td>700 B</td><td>~12.8 TB of table data before overhead</td></tr>
+<tr><td>Hits per key per day</td><td>50</td><td>~20M distinct keys touched per day</td></tr>
+<tr><td>Peak factor</td><td>4x</td><td>~46k redirects/s, ~460 writes/s</td></tr>
+</table>
+
+<h4>Read-path arithmetic</h4>
+<p>At 11.6k redirects per second average and 46k at peak, the read path is the only part of this system that is genuinely high-throughput. Little's Law turns throughput into concurrency: with a 50 ms end-to-end latency budget at origin, the system holds roughly <code>46,000 x 0.05 = 2,300</code> requests in flight at peak. That number sizes connection pools, worker counts and load-test virtual users - not the request rate. With HTTP keep-alive and multiplexing, 2,300 in-flight requests need far fewer TCP connections than one per request, but each upstream (Redis, Postgres) needs a pool that can sustain its share without queueing. A pool of 100 database connections serving 46k requests per second only works because the overwhelming majority of those requests never reach the database; that is the entire argument for the next two sections.</p>
+<p>Cache sizing follows from the same assumptions. If 20M distinct keys are touched per day and a cached entry costs about 256 bytes including Redis overhead, one day's working set is roughly 5 GB. A week is 36 GB, which fits comfortably in a three-node Redis cluster with room for replicas. This is the most important number in the estimate: the hot working set is small, so caching is cheap, and the design should push as much read traffic into it as correctness allows.</p>
+
+<h4>Storage and the analytics multiplier</h4>
+<p>Mappings are 18.25B rows over five years, about 12.8 TB at 700 bytes each. Postgres will not store that at face value: indexes, bloat, WAL and a backup copy typically triple the footprint, so plan for 35-40 TB of storage and a partition-by-month strategy rather than one heroic table. That is a real but manageable bill. Analytics is the part that surprises people: one billion clicks per day at roughly 200 bytes of raw event is 200 GB per day, 73 TB per year, before replication. Raw click events must therefore have a retention policy from day one - 90 days raw, aggregates forever - and a columnar store with compression (ClickHouse typically achieves 10-20x on this shape) plus pre-aggregation. The mapping table is the system of record and grows linearly; the event stream is the thing that grows without bound unless you bound it.</p>
+
+<h4>What the numbers decide</h4>
+<p>Three conclusions fall out. First, the write path is small - under 500 writes per second at peak - so the primary database is not sized for throughput but for durability, availability and the read replicas that serve misses. Second, the read path is bandwidth-trivial (46k redirects x ~400 bytes is about 150 Mbps at peak) but latency-critical, so the design optimises for cache hit rate and dependency isolation, not for raw network capacity. Third, the long-term cost is storage and analytics retention, which is a policy decision as much as an engineering one. If any assumption moves by 10x - say anonymous creation makes links grow 100x - the first thing to break is not the database but the abuse pipeline and the analytics budget.</p>
+
+<div class="codeWrap"><pre><code># Python 3.12 - capacity math for a URL shortener, one scenario
+from dataclasses import dataclass
+
+DAY = 86_400
+
+@dataclass(frozen=True)
+class Assumptions:
+    new_urls_per_day: int = 10_000_000
+    redirects_per_day: int = 1_000_000_000
+    years_retained: int = 5
+    row_bytes: int = 700        # code + long URL + metadata + index overhead
+    hits_per_key: int = 50      # average redirects per distinct key per day
+    entry_bytes: int = 256     # Redis: key, value, TTL and hash overhead
+    peak_multiplier: float = 4.0
+
+a = Assumptions()
+avg_r = a.redirects_per_day / DAY
+peak_r = avg_r * a.peak_multiplier
+avg_w = a.new_urls_per_day / DAY
+peak_w = avg_w * a.peak_multiplier
+rows = a.new_urls_per_day * 365 * a.years_retained
+storage_tb = rows * a.row_bytes / 1e12
+cache_gb = (a.redirects_per_day / a.hits_per_key) * a.entry_bytes / 1e9
+
+print(f"redirects  avg {avg_r:>8,.0f}/s   peak {peak_r:>8,.0f}/s")
+print(f"writes     avg {avg_w:>8,.0f}/s   peak {peak_w:>8,.0f}/s")
+print(f"rows       {rows:>14,}   storage {storage_tb:5.1f} TB")
+print(f"cache for one day of working set: {cache_gb:.1f} GB")</code></pre></div>
+
+<h3 id="ch7-api-model" data-toc>7.3 API and Data Model</h3>
+<p class="topic-desc">The API is the contract; the schema is the invariant. Both should be boring, explicit and hard to misuse.</p>
+
+<h4>The API surface</h4>
+<p>Model the API as resources: <code>POST /api/v1/urls</code> creates a mapping, <code>GET /api/v1/urls/{code}</code> returns its metadata, <code>DELETE /api/v1/urls/{code}</code> removes it, and <code>GET /api/v1/urls/{code}/stats?from=...&amp;to=...&amp;interval=hour</code> returns aggregates. The redirect itself lives at the root of the short domain - <code>GET /{code}</code> - not under <code>/api</code>, because it is the public surface and must stay as short as possible. Status codes carry the semantics: <code>201 Created</code> with a <code>Location</code> header on create, <code>409 Conflict</code> when a custom alias is taken, <code>422</code> for an invalid or disallowed URL, <code>429</code> with <code>Retry-After</code> when a quota is exhausted, <code>404</code> for an unknown code and <code>410 Gone</code> for an expired one. Whether to distinguish 404 from 410 is a privacy decision: 410 is better for search engines and link checkers, 404 leaks less about whether a code ever existed.</p>
+<p><code>POST</code> must accept an <code>Idempotency-Key</code>. Clients time out and retry, and without a key a retry either creates a duplicate mapping or returns a confusing 409 for an alias the same client just created. Authentication is a bearer API key for the management API; anonymous creation, if offered, is limited per IP and ASN and gated by a captcha after the first few links.</p>
+
+<h4>The data model, and why <code>code</code> is not the primary key</h4>
+<p>The system of record is one table: the mapping from code to long URL, with ownership, timestamps and soft-delete state. Analytics does not live here - click events belong in a stream and a columnar store, because putting them beside the mapping would make the redirect path's index hot and its backups enormous. A surrogate <code>bigint</code> primary key with a unique index on <code>code</code> is the pragmatic choice: the redirect lookup costs exactly one index probe either way, but the surrogate keeps foreign keys from audit, ownership and moderation tables compact and stable, and it lets the uniqueness rule on <code>code</code> be expressed (and changed) independently of identity.</p>
+<p>Codes are never reused, even after deletion. A recycled code would silently resurrect an old link and point it somewhere new - the classic open-redirect bug - so uniqueness is global and permanent, and deletion is a tombstone. Custom aliases should be normalised to a single case (lowercase) before storage, or the table will one day contain <code>Spring-Sale</code> and <code>spring-sale</code> pointing at different targets and a user will not be able to explain why.</p>
+
+<h4>Redirect semantics: 301, 302, 307, 308</h4>
+<p>The status code is a caching contract, and the choice has real consequences. <code>301</code> and <code>308</code> are permanent: browsers and intermediaries may cache them indefinitely, which is wonderful for load and disastrous for control - you cannot purge a browser cache, so a 301 to a malicious or mistaken target is effectively permanent for every visitor who saw it. <code>302</code> and <code>307</code> are temporary and are not cached by default; <code>307</code>/<code>308</code> additionally preserve the request method, which matters only for non-GET requests. For user-generated links the safe default is <code>302</code> with a short <code>Cache-Control</code> (for example <code>private, max-age=60</code>) so analytics stay accurate and takedowns take effect within a minute. If you want edge caching, use a 301 or 302 with <code>s-maxage</code> and move click logging to the edge, accepting that the origin no longer sees every hit.</p>
+
+<h4>Constraints and URL canonicalisation</h4>
+<p>Put invariants in the schema, not only in the application: <code>NOT NULL</code>, a <code>CHECK</code> on the code alphabet, a <code>CHECK</code> that the URL starts with <code>http://</code> or <code>https://</code>, a foreign key to accounts, and a check that expiry comes after creation. The application must also canonicalise before insert: lowercase the scheme and host, add a missing scheme, strip the default port and the fragment, convert IDNs to punycode, reject embedded credentials (<code>user:pass@host</code>) and refuse <code>javascript:</code>, <code>data:</code> and <code>file:</code> schemes outright - a shortener that redirects to <code>javascript:</code> is an XSS delivery service. Canonicalisation also decides deduplication: if the same long URL should return the same code, store a hash column with a per-owner unique index; if not, do not, because dedupe across owners leaks the existence of other people's links.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL 18 - the authoritative mapping. Analytics does not live here.
+CREATE TABLE urls (
+  id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  code        text        NOT NULL CHECK (code ~ '^[0-9a-z][0-9a-z-]{3,31}$'),
+  long_url    text        NOT NULL CHECK (long_url ~ '^https?://'),
+  owner_id    bigint      REFERENCES accounts (id),
+  is_custom   boolean     NOT NULL DEFAULT false,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz,
+  deleted_at  timestamptz,
+  CHECK (expires_at IS NULL OR expires_at > created_at)
+);
+
+-- Never reuse a code, even after delete: a recycled code would resurrect an
+-- old link and redirect it somewhere new. Uniqueness is global and permanent.
+CREATE UNIQUE INDEX urls_code_key ON urls (code);
+
+-- The expiry sweeper walks time order, not the code index.
+CREATE INDEX urls_expiry ON urls (expires_at)
+  WHERE expires_at IS NOT NULL AND deleted_at IS NULL;</code></pre></div>
+
+<h3 id="ch7-hld" data-toc>7.4 High-Level Design</h3>
+<p class="topic-desc">The shape is a stateless API in front of one write store, one shared cache and one analytics pipeline - with the read path engineered to survive the write path being unavailable.</p>
+
+<h4>Components and what each owns</h4>
+<table>
+<tr><th>Component</th><th>Responsibility</th><th>If it fails</th></tr>
+<tr><td>Edge / CDN / WAF</td><td>TLS, DDoS absorption, HTTP caching where allowed</td><td>Origin absorbs traffic; redirects slow but survive</td></tr>
+<tr><td>API service (stateless)</td><td>Validate, create, resolve, manage; auth and quotas</td><td>Horizontally replaced; no data lost</td></tr>
+<tr><td>PostgreSQL primary + replicas</td><td>System of record; reads from replicas</td><td>Creates fail; cached redirects continue</td></tr>
+<tr><td>Redis cluster</td><td>Shared cache, rate-limit counters</td><td>Hit rate drops; database must be protected</td></tr>
+<tr><td>Kafka + stream processor</td><td>Click events, rollups</td><td>Analytics lag; redirects unaffected</td></tr>
+<tr><td>ClickHouse</td><td>Raw and aggregated analytics</td><td>Dashboard unavailable; nothing user-facing</td></tr>
+<tr><td>Abuse service</td><td>Blocklists, scoring, takedown</td><td>Create path must decide fail-open vs fail-closed</td></tr>
+</table>
+
+<h4>The write path</h4>
+<p>Creation is a short pipeline with a clear order. (1) Authenticate and check quota. (2) Parse and canonicalise the URL; reject bad schemes and oversized input. (3) Screen for abuse - a synchronous lookup against a blocklist for known-bad domains, plus a score written to a moderation queue rather than blocking on heuristics. (4) Allocate a code: lease a range from the counter service, or draw a random code. (5) <code>INSERT ... ON CONFLICT DO NOTHING</code>; a conflict means retry with a new code (random) or return 409 (custom alias). (6) Commit, then publish a <code>link.created</code> event through an outbox table so the event cannot be lost between the commit and the broker. (7) Return 201. Steps 3 and 4 are the ones that can be moved off the critical path later; steps 5 and 6 are the ones that must not be reordered.</p>
+
+<h4>The read path</h4>
+<p>The redirect path is a fallback chain, and each layer exists to protect the next: browser cache (if the response allows it) -&gt; edge cache (only if the response is cacheable) -&gt; in-process LRU (hot keys, microseconds) -&gt; Redis (shared, sub-millisecond) -&gt; Postgres replica (single-digit milliseconds) -&gt; 404. On a miss, exactly one request per key should be allowed to load from the database; everyone else waits on a per-key singleflight. The response is then stored with a TTL that is capped by the link's remaining lifetime and jittered so a whole cache generation does not expire in the same second. Negative results are cached briefly - a few seconds to a minute - because random 404 traffic is the cheapest way to make the database do work.</p>
+
+<h4>Failure modes and degraded modes</h4>
+<p>Design the failure table before the happy path, because it is where the architecture is actually decided. If the primary database is down, creations return 503 but redirects for cached links keep working - which is only true if the read path never writes to the primary. If Redis is down, the local cache and the database must be protected by a rate limit and by refusing cold lookups beyond a budget, or the resulting stampede takes the database down too. If a replica lags, a read-your-writes violation appears right after creation; pin that session to the primary for a few seconds. If a region is lost, DNS or anycast failover moves traffic, and the remaining region must be able to serve reads from its own replica and writes from a promoted primary. The invariant to test: <em>the redirect path must not depend on any component that the creation path needs.</em></p>
+
+<div class="codeWrap"><pre><code>// Go 1.26 - the redirect path, with dependencies made explicit
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+var errNotFound = errors.New("code not found")
+
+type Resolver interface {
+	Resolve(ctx context.Context, code string) (string, error)
+}
+
+type Click struct {
+	Code string
+	At   time.Time
+}
+
+type Redirector struct {
+	urls   Resolver
+	clicks chan&lt;- Click // buffered; a full channel drops analytics, never a redirect
+}
+
+func (r *Redirector) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	code := req.PathValue("code")
+	if code == "" {
+		http.NotFound(w, req)
+		return
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), 250*time.Millisecond)
+	defer cancel()
+
+	target, err := r.urls.Resolve(ctx, code)
+	switch {
+	case errors.Is(err, errNotFound):
+		http.NotFound(w, req)
+		return
+	case err != nil:
+		// Fail closed with a retryable status; never guess a target.
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	select {
+	case r.clicks &lt;- Click{Code: code, At: time.Now()}:
+	default: // shed analytics under load rather than delaying the user
+	}
+
+	// 302 keeps control: no browser can cache this forever.
+	w.Header().Set("Cache-Control", "private, max-age=60")
+	http.Redirect(w, req, target, http.StatusFound)
+}
+
+type mapResolver map[string]string
+
+func (m mapResolver) Resolve(_ context.Context, code string) (string, error) {
+	target, ok := m[code]
+	if !ok {
+		return "", errNotFound
+	}
+	return target, nil
+}
+
+func main() {
+	clicks := make(chan Click, 1024)
+	go func() {
+		for c := range clicks {
+			fmt.Println("click", c.Code, c.At)
+		}
+	}()
+	r := &amp;Redirector{
+		urls:   mapResolver{"abc1234": "https://example.com"}, // in production: Postgres + Redis
+		clicks: clicks,
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /{code}", r)
+	_ = http.ListenAndServe(":8080", mux)
+}</code></pre></div>
+
+<h3 id="ch7-keygen" data-toc>7.5 Key Generation</h3>
+<p class="topic-desc">The key is both an identifier and a capability. Generating it is easy; generating it without collisions, hot spots or enumeration is the exercise.</p>
+
+<h4>Key space: how many and how long</h4>
+<p>Base62 (digits, upper and lower case) gives 62 possibilities per character. Six characters is 56.8 billion keys; seven is 3.52 trillion; eight is 218 trillion. At ten million new links per day - 3.65 billion per year - six characters lasts about 15 years at full occupancy, seven lasts about 965. But full occupancy is not usable occupancy: collisions grow as the square of the count, and a random generator starts retrying noticeably earlier. Choose seven now, keep the format capable of eight, and decide the length as configuration rather than as a constant baked into the schema. Length also has a privacy dimension: sequential codes leak the total number of links and let anyone scrape the entire mapping by counting; random codes resist enumeration, though with a billion keys a blind guess still succeeds about once in 3,500 attempts - rate limiting, not obscurity, is the real control.</p>
+
+<h4>Five generators and what each costs</h4>
+<table>
+<tr><th>Generator</th><th>Good at</th><th>Cost</th></tr>
+<tr><td>Database sequence, base62-encoded</td><td>Dead simple, no collisions, sortable</td><td>One write round trip per link; predictable; leaks volume; single hot sequence</td></tr>
+<tr><td>Hash of the long URL, truncated</td><td>Deterministic dedupe, no coordination</td><td>Collisions must be handled; identical URLs share a code unless salted; hash length is the collision budget</td></tr>
+<tr><td>Random 62-ary string</td><td>No coordination, unguessable, multi-region friendly</td><td>Collision retries; needs a strong CSPRNG; no ordering</td></tr>
+<tr><td>Counter with range leasing</td><td>Fast: one allocation serves 10k links</td><td>Still predictable; allocator is a dependency; block loss on restart is fine</td></tr>
+<tr><td>Time-based (Snowflake-style)</td><td>Sortable, embeds time, unique without coordination</td><td>64-bit is 11 base62 chars; clock skew must be handled; time leaks</td></tr>
+</table>
+<p>The honest summary: random is the default for a multi-region service because it needs no coordination; a leased counter is the default for a single-region service that wants short codes and cheap generation; hash-based is only right when deduplication is a product requirement.</p>
+
+<h4>Collisions are a database problem, not a maths problem</h4>
+<p>The birthday bound tells you the expected number of collisions - roughly <code>n^2 / 2N</code> after <code>n</code> keys drawn from <code>N</code> - and the probability that one insert collides is roughly <code>n / N</code>. At a billion keys in a 3.5-trillion space that is 0.03% per insert: frequent enough that the code must handle it, rare enough that a single retry succeeds almost always. Do not pre-flight with a <code>SELECT</code>: two writers can both see a code as free and both try to take it. Let the unique index arbitrate with <code>INSERT ... ON CONFLICT DO NOTHING RETURNING id</code>; zero rows means conflict. Bound the retries (three is plenty), add jitter, and alert on the conflict rate - a rising rate is the earliest signal that the key space or the generator is wrong. For custom aliases, a conflict is a user error: return 409 and do not retry.</p>
+
+<h4>Aliases, reserved words and case</h4>
+<p>Custom aliases share the URL namespace with generated codes, so the namespace must be policed. Keep a reserved list for everything the service itself serves or may serve later (<code>api</code>, <code>admin</code>, <code>health</code>, <code>static</code>, <code>login</code>, <code>.well-known</code>), enforce a regex, normalise case, reject confusable characters and leading or trailing hyphens, and screen for brand and profanity terms. Aliases are also a scarce public resource: without a quota, squatters take the good ones; with expiry or recycling, a link someone printed can change hands. The policy decision - aliases belong to the account and never expire, or they expire with the link and are quarantined for a year - matters more than the regex.</p>
+
+<div class="codeWrap"><pre><code># Python 3.12 - base62 is integer-to-digits with a 62-symbol alphabet
+ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+BASE = len(ALPHABET)
+
+def encode(n: int, width: int = 7) -> str:
+    if n &lt; 0:
+        raise ValueError("n must be non-negative")
+    out = ""
+    while n:
+        n, rem = divmod(n, BASE)
+        out = ALPHABET[rem] + out
+    return out.rjust(width, "0")
+
+def decode(s: str) -> int:
+    n = 0
+    for ch in s:
+        n = n * BASE + ALPHABET.index(ch)
+    return n
+
+assert decode(encode(123_456_789)) == 123_456_789
+print(encode(123_456_789))   # 008M0kX</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- One row per key space: a node leases 10,000 codes and encodes them locally.
+UPDATE key_alloc
+   SET next = next + 10000
+ WHERE name = 'short'
+RETURNING next - 10000 AS first, next - 1 AS last;
+
+-- The unique index is the arbiter, not a pre-flight SELECT.
+INSERT INTO urls (code, long_url, owner_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (code) DO NOTHING
+RETURNING id;
+-- zero rows: collision (random) or alias taken (custom) - retry or return 409</code></pre></div>
+
+<h3 id="ch7-caching" data-toc>7.6 Caching and the Read Path</h3>
+<p class="topic-desc">Caching is not a performance patch here; it is the only reason the database survives. But a cache is a second copy of the truth, and every bug it can cause is a disagreement about which copy wins.</p>
+
+<h4>Layers and what each absorbs</h4>
+<table>
+<tr><th>Layer</th><th>Typical hit latency</th><th>What it protects</th><th>What it cannot do</th></tr>
+<tr><td>Browser / HTTP cache</td><td>0 ms</td><td>Everything downstream</td><td>Cannot be purged; unsuitable for takedowns if 301</td></tr>
+<tr><td>Edge / CDN</td><td>1-20 ms</td><td>Origin, bandwidth, TLS</td><td>Only cacheable responses; analytics moves to edge logs</td></tr>
+<tr><td>In-process LRU</td><td>microseconds</td><td>Redis, hot keys</td><td>Per-instance; stale copies diverge; memory is small</td></tr>
+<tr><td>Redis cluster</td><td>~0.5 ms</td><td>Postgres replicas</td><td>Another network hop that can fail; hot shard</td></tr>
+<tr><td>Postgres replica</td><td>5-20 ms</td><td>Primary</td><td>Replication lag; connection limits</td></tr>
+</table>
+<p>The layering is deliberate: each layer is cheaper and smaller than the one below it, and each absorbs the traffic that would otherwise reach the next. A well-tuned deployment sees 40-60% of origin-bound requests served by the local LRU, 95%+ of the rest by Redis, and well under 1% reaching the database. That last number is the one to put on a dashboard, because it is the one that determines whether a cache outage is an incident or an outage.</p>
+
+<h4>Cache-aside mechanics</h4>
+<p>The read path is a get, and on a miss a load, then a set. Three details decide whether it is correct. First, <strong>TTL</strong>: long for stable mappings (an hour or a day), capped by the link's remaining lifetime so a cached entry can never outlive an expiry, and jittered by a few percent so a cache generation does not die in one second. Second, <strong>negative caching</strong>: cache "not found" for a short time, or random garbage lookups become database load; keep it much shorter than a positive TTL so a newly created link resolves quickly. Third, <strong>invalidation by delete, not update</strong>: on a change, delete the key and let the next read repopulate it. An update can race with a concurrent read and leave a stale value behind a fresh one; a delete races too, but the window is bounded by the TTL and can be closed with a versioned key or a per-key lock.</p>
+
+<h4>The named failure modes, plus one</h4>
+<p><strong>Stampede</strong> (thundering herd): a hot key expires and a thousand requests all miss and all query the database. Fix with per-key singleflight, a short lock, or probabilistic early expiry. <strong>Penetration</strong>: requests for keys that do not exist always miss and always hit the database - fix with negative caching, a format check before lookup, and rate limiting of 404s. <strong>Avalanche</strong>: many keys expire together or the cache restarts - fix with TTL jitter, a warm-up, and a circuit breaker that sheds cold traffic rather than letting the database die. The fourth is <strong>hot key</strong>: one link gets a million requests per minute and overloads a single Redis shard even though the cluster is mostly idle. Fix with a local LRU in front, read replicas of the cache, or by splitting the key into N copies; a bigger cluster does not help because the problem is one key, not aggregate capacity.</p>
+
+<h4>Consistency rules for the read path</h4>
+<p>Three rules cover most of the bugs. <em>After a create,</em> the creator must be able to resolve the link immediately: write the mapping into the cache, or pin that session to the primary for a couple of seconds - otherwise the 302 that a user tests right after creating returns 404 and support gets a ticket. <em>After a delete or an expiry,</em> purge the cache and write a tombstone with a TTL; do not simply delete the row and hope. <em>Never cache a 5xx</em> - only cache 200, 301, 302, 404 and 410, each with an explicit policy. And keep the analytics path out of the cache decision entirely: caching a redirect must not change what is counted.</p>
+
+<div class="codeWrap"><pre><code># Python 3.12 - cache-aside with negative caching and a per-key lock
+import asyncio
+import time
+from collections import defaultdict
+
+NEG_TTL, POS_TTL = 60, 86_400
+
+class Shortener:
+    def __init__(self, redis, db):
+        self.redis, self.db = redis, db
+        # NOTE: this map is itself a cache - in production it is an LRU or a
+        # library lock, or it grows with every distinct code ever requested.
+        self._locks = defaultdict(asyncio.Lock)
+
+    async def resolve(self, code: str) -> str | None:
+        key = f"u:{code}"
+        cached = await self.redis.get(key)
+        if cached is not None:
+            return None if cached == b"!" else cached.decode()
+
+        async with self._locks[code]:                 # one loader per key
+            cached = await self.redis.get(key)        # double-check after waiting
+            if cached is not None:
+                return None if cached == b"!" else cached.decode()
+
+            row = await self.db.fetchrow(
+                "SELECT long_url, expires_at FROM urls "
+                "WHERE code = $1 AND deleted_at IS NULL "
+                "AND (expires_at IS NULL OR expires_at > now())", code)
+            if row is None:
+                await self.redis.set(key, "!", ex=NEG_TTL)
+                return None
+
+            ttl = POS_TTL
+            if row["expires_at"] is not None:
+                ttl = min(ttl, max(1, int(row["expires_at"].timestamp() - time.time())))
+            await self.redis.set(key, row["long_url"], ex=ttl)
+            return row["long_url"]</code></pre></div>
+
+<div class="codeWrap"><pre><code>GET /spring-sale HTTP/1.1
+Host: sho.rt
+
+HTTP/1.1 302 Found
+Location: https://example.com/pricing?utm_source=newsletter
+Cache-Control: private, max-age=60
+
+-- if the edge is allowed to cache, the analytics move to the edge:
+HTTP/1.1 302 Found
+Location: https://example.com/pricing?utm_source=newsletter
+Cache-Control: public, s-maxage=300
+Vary: Accept-Encoding</code></pre></div>
+
+<h3 id="ch7-analytics" data-toc>7.7 Analytics, Expiry and Abuse</h3>
+<p class="topic-desc">Three background concerns that share one property: each of them can silently corrupt the product if it is written on the redirect's critical path.</p>
+
+<h4>Analytics as a pipeline</h4>
+<p>A click event is emitted asynchronously - never written to the mapping database on the request path. The event carries the code, a timestamp, the status, a referer, a user-agent family, a country, and an <em>HMAC of the IP</em> rather than the IP itself, keyed with a salt that rotates monthly. Kafka is the buffer: partition by code if per-link ordering matters (it does for sessionisation, it does not for counts), or by a random key for even throughput. A stream processor does one-minute tumbling aggregates with a watermark for late events, writes raw rows to ClickHouse ordered by <code>(code, minute)</code>, and increments Redis counters for the last-24h dashboard. Retention is a product decision made on day one: 90 days raw, aggregates forever, and a documented answer to "can a user delete their click history?". At a billion events per day, sampling at 1 in 10 for rare links and keeping exact counts for the top N is usually better than keeping everything and paying for it twice.</p>
+
+<h4>Expiry: two mechanisms, one truth</h4>
+<p>Expiry has to be enforced in two places because neither alone is sufficient. <em>Lazily</em>, on read: the resolver checks <code>expires_at</code> and returns 410 without serving a stale target, which handles the long tail cheaply. <em>Eagerly</em>, in the background: a sweeper marks expired rows in batches, deletes or tombstones them, and publishes <code>link.expired</code> so caches and the CDN can purge. The cache TTL must never exceed the remaining lifetime, or the lazy check never runs because the cache answers first. Compare times with the database clock, not the application clock - a fleet of app servers with 200 ms of skew will disagree about whether a link has expired, and a lease or TTL computed from a skewed clock is simply wrong. A final wrinkle: an expired link is not an unknown link, so decide deliberately between 404 and 410 and apply it consistently in the cache, the API and the analytics.</p>
+
+<h4>Abuse: the short domain is the asset</h4>
+<p>A public shortener is a URL obfuscator, which is exactly what a phisher wants. Treat abuse as a first-class requirement with a threat model: phishing, malware distribution, spam, trademark and impersonation, and illegal content. Controls stack in layers - synchronous blocklist checks against Safe Browsing-style feeds on create; heuristics such as domain age, punycode and homograph scripts, credential-harvesting keywords and IP/ASN reputation; per-IP, per-key and per-ASN rate limits; quotas and captcha for anonymous creation; and an asynchronous rescan of live links with takedown. The dangerous default is a 301: a link that turns malicious after creation cannot be recalled from browser caches, which is another reason user-generated links should redirect with 302. Operationally you need an abuse inbox, a quarantine state, metrics for blocked versus appealed links, and a policy for what happens to an account that repeatedly trips the filters.</p>
+
+<h4>Rate limiting in practice</h4>
+<p>Two limits protect two different things: a per-client limit protects fairness and abuse, and a per-key or global limit protects the database during a cache outage. Implement the counter atomically - a Redis Lua script or <code>INCR</code> with <code>EXPIRE</code> - because a read-then-write from the application is a race that a burst will find. A fixed window is cheap but allows 2x the limit at the boundary; a sliding-window log is exact but costs memory proportional to the limit; a token bucket is the usual compromise. Return <code>429</code> with <code>Retry-After</code>, and decide per path whether to fail open or closed: the redirect path should fail open with a local limiter rather than take every link offline because Redis is down; the creation path can fail closed.</p>
+
+<div class="codeWrap"><pre><code>-- Batched expiry: mark rows whose time has passed without stalling writes.
+WITH doomed AS (
+  SELECT id FROM urls
+  WHERE expires_at &lt; now() AND deleted_at IS NULL
+  ORDER BY expires_at
+  LIMIT 1000
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE urls u
+   SET deleted_at = now()
+  FROM doomed d
+ WHERE u.id = d.id
+RETURNING u.code;   -- publish link.expired / purge cache for each code</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- Redis 7 - sliding-window limiter, atomic in one Lua script
+-- KEYS[1] = rate:{client}; ARGV[1] = now_ms, ARGV[2] = window_ms, ARGV[3] = limit
+local key   = KEYS[1]
+local now   = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+
+redis.call('ZREMRANGEBYSCORE', key, 0, now - window)
+if redis.call('ZCARD', key) >= limit then
+  return 0
+end
+redis.call('ZADD', key, now, now .. ':' .. math.random(1000000))
+redis.call('PEXPIRE', key, window)
+return 1</code></pre></div>
+
+<h3 id="ch7-bottlenecks" data-toc>7.8 Bottlenecks and Exercises</h3>
+<p class="topic-desc">A design is finished when you can say what breaks first, what you will measure, and what you would do differently at 10x.</p>
+
+<h4>Where it breaks first, in order</h4>
+<p>Rank the bottlenecks by the product of likelihood and blast radius. <strong>Hot keys</strong> come first: one viral link can overload a single Redis shard while the cluster is 90% idle, and no amount of horizontal scaling fixes a single key. <strong>Cache-miss storms</strong> come second: a Redis restart or a deploy that flushes the local LRU turns a 95% hit rate into a database meltdown in seconds, which is why the redirect path needs a circuit breaker, not just a cache. <strong>The write primary</strong> is third: at under 500 writes per second it has headroom, but it is a single point of failure for creation and the source of read-your-writes, so its failover time matters more than its capacity. <strong>Analytics lag</strong> is fourth: it can grow without bound and is invisible until the dashboard is a day late. <strong>Key allocation</strong> is fifth: a leased counter is a hot row, though one that can be pre-allocated. Bandwidth does not make the list - the numbers are too small.</p>
+
+<h4>What to measure</h4>
+<p>Instrument the layers, not just the endpoint: redirect p50/p99/p999 split by serving layer (edge, local, Redis, database), cache hit ratio per layer, database connections in use and replication lag, Redis command latency and evictions, Kafka consumer lag, 5xx rate, 429 rate, and the fraction of redirects that hit the database. The last metric is the leading indicator for every incident in the list above. Add a synthetic check that resolves a known link every ten seconds from three regions - it catches the failure the dashboards miss, which is a working system with a broken dependency.</p>
+
+<h4>Exercises</h4>
+<ol>
+<li>Add custom domains: prove ownership via DNS TXT, issue certificates, give each domain its own abuse reputation. What changes in the schema, the cache key and the TLS termination?</li>
+<li>Make redirects active-active in two regions with a 5-second RPO target. Which part of the write path must move, and what happens to a code generated in region A while region B is partitioned?</li>
+<li>Add per-account monthly quotas. Where do you count, how do you make it exact without a database write per redirect, and what does a customer see at 100%?</li>
+<li>Reduce the key length from 7 to 6 without downtime and without collisions. Describe the migration.</li>
+<li>Design a unique-visitor metric with 1% error and no stored IP addresses. What data structure, and what is the privacy trade-off?</li>
+<li>Add link previews (Open Graph fetch of the target). What are the SSRF risks, and how do you isolate the fetcher?</li>
+<li>Move from leased counters to random codes with zero downtime. How do you know when it is safe to stop the counter?</li>
+<li>Handle a 10x traffic event with flat p99: what do you change first, and what do you deliberately degrade?</li>
+</ol>
+
+<h4>Self-grading rubric</h4>
+<p>Score the design, not the diagram: requirements ranked and quantified (2), arithmetic with stated assumptions (2), API and data model with invariants (2), high-level design with a failure table (3), at least two bottlenecks with mitigations (2), and one honest trade-off you would revisit (1). A design that names no failure mode is not finished; a design that names failures but no degraded modes is half finished.</p>
+
+<div class="codeWrap"><pre><code>// k6 (JavaScript) - read-heavy load test that ramps like a real day
+import http from 'k6/http';
+import { check } from 'k6';
+
+export const options = {
+  scenarios: {
+    redirects: {
+      executor: 'ramping-arrival-rate',
+      startRate: 200,
+      timeUnit: '1s',
+      preAllocatedVUs: 200,
+      maxVUs: 4000,
+      stages: [
+        { target: 2000, duration: '2m' },
+        { target: 2000, duration: '10m' },   // steady state
+        { target: 8000, duration: '3m' },   // 4x peak from the capacity model
+      ],
+    },
+  },
+  thresholds: {
+    http_req_duration: ['p(99)&lt;20', 'p(999)&lt;100'],  // budgets, in ms
+    http_req_failed: ['rate&lt;0.001'],
+  },
+};
+
+const CODES = Array.from({ length: 10000 }, (_, i) => `code${i}`); // seeded keys
+
+export default function () {
+  const code = CODES[Math.floor(Math.random() * CODES.length)];
+  const res = http.get(`http://localhost:8080/${code}`, { redirects: 0 });
+  check(res, { 'is a redirect': (r) => r.status === 302 });
+}</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch8-load-balancing" data-toc>8 &middot; Day 8: Load Balancing in Depth</h2>
+<p class="topic-desc">Load balancing is where capacity, health and failure meet. The interesting part is never the algorithm on the whiteboard; it is what the balancer does when one backend is slow rather than dead, when connections are long-lived, and when the health check itself is the outage.</p>
+
+<h3 id="ch8-l4-l7" data-toc>8.1 Layer 4 versus Layer 7</h3>
+<p class="topic-desc">The layer decides what the balancer can know, and what it can know decides what it can do.</p>
+
+<h4>What each layer can see</h4>
+<p>A layer-4 balancer forwards packets or connections using the transport 5-tuple - source and destination address, source and destination port, protocol - plus TCP state. It does not parse the payload, which means it can balance any protocol: PostgreSQL, Redis, MQTT, DNS, SMTP, a custom binary protocol over TCP or UDP. It can also do NAT, direct server return and TCP proxy mode, and it can pass TLS through untouched so the client's connection terminates at the backend.</p>
+<p>A layer-7 balancer terminates the application protocol. For HTTP it parses the request line, headers, path, cookies and body framing; for gRPC it can see the service and method. That knowledge buys routing by path or host, header-based canaries, retries on a different upstream, request rewriting, per-route rate limits, authentication offload, a WAF, and useful access logs. It also means the balancer is now an application: it must speak the protocol correctly, including edge cases like malformed requests, HTTP/2 flow control and WebSocket upgrades.</p>
+
+<h4>The data path and what each hop costs</h4>
+<p>An L4 proxy tracks connections and copies bytes; per-byte cost is close to memory bandwidth, added latency is tens of microseconds, and throughput is enormous. Some designs use direct server return so the response leaves the backend directly, with the balancer only seeing the request direction. An L7 proxy terminates TLS (a handshake costs a round trip and real CPU), parses every request, maintains upstream connection pools, and can buffer a slow client so the backend never sees it. That is more latency and far more CPU per request - and it is exactly what you are paying for when you need routing, retries or protection.</p>
+
+<h4>When each wins</h4>
+<p>Use L4 for anything that is not HTTP-shaped: databases, caches, message brokers, DNS, arbitrary TCP and UDP. Use it when TLS must be end-to-end (compliance, mTLS to the backend, or a protocol you cannot terminate), when you need the last microsecond of latency, or when the protocol is unknown or evolving. Use L7 for HTTP APIs where you actually exploit the parse: path routing, versioned canaries, retries, WAF, auth, per-route metrics. Most real systems run both: anycast L4 at the edge for DDoS absorption and TLS, then L7 inside for routing between services.</p>
+
+<h4>The trap: connections are not requests</h4>
+<p>L4 balances <em>connections</em>. With HTTP/1.1 keep-alive or HTTP/2, one connection carries hundreds of requests, so an L4 balancer can hand 40% of traffic to one backend simply because a client opened one long-lived connection to it. gRPC makes this acute: a single HTTP/2 connection multiplexes every RPC from a client, so L4 balancing of gRPC needs either client-side load balancing (the client knows the endpoints and picks per RPC) or an L7 proxy that balances streams. The same issue appears with WebSockets and database connection pools - the unit of work is not the unit the balancer sees. If the balancer cannot see requests, the client must do the balancing or the distribution will be wrong.</p>
+
+<div class="codeWrap"><pre><code># nginx 1.28 - the same proxy at two layers
+# L4: bytes are forwarded; the client's TLS ends at the database itself.
+stream {
+    upstream postgres { server 10.0.1.11:5432; server 10.0.1.12:5432; }
+    server {
+        listen 5432;
+        proxy_pass postgres;
+        proxy_timeout 10m;          # long-lived database connections
+    }
+}
+
+# L7: nginx terminates HTTP, sees the path, and can retry elsewhere.
+http {
+    upstream api { server 10.0.2.11:8080; server 10.0.2.12:8080; }
+    server {
+        listen 443 ssl;
+        location /api/ { proxy_pass http://api; }
+        location /static/ { root /srv/www; }
+    }
+}</code></pre></div>
+
+<h3 id="ch8-algorithms" data-toc>8.2 Algorithms and When Each Fails</h3>
+<p class="topic-desc">Every algorithm encodes an assumption about what "load" is. The failure mode is the assumption arriving in production.</p>
+
+<h4>The basic set</h4>
+<p><strong>Round robin</strong> gives every backend an equal share and assumes equal capacity and equal request cost. <strong>Weighted round robin</strong> lets you state capacity differences - larger hosts, nearer regions - but the weights are static guesses. <strong>Least connections</strong> sends to the backend with the fewest active connections, adapting automatically to slow backends; it assumes a connection is a unit of work. <strong>Least response time</strong> (or an EWMA of latency) adapts to observed speed but chases noise. <strong>Hash-based</strong> policies (source IP, cookie, request key) exist for affinity, not for balance. <strong>Power of two choices</strong> - pick two backends at random and take the less loaded - gets most of the benefit of least-connections with O(1) state and no global coordination, and avoids the herding that exact least-loaded can cause.</p>
+
+<h4>Where each fails</h4>
+<p>Round robin fails when request cost is heterogeneous or one backend is slow rather than dead: the slow backend's queue grows without bound while its share stays constant, and p99 explodes long before the average moves. Least connections fails when connections are long-lived - a backend holding ten idle WebSocket connections looks busier than one processing a single expensive request - and when the slow backend accepts connections quickly but finishes them slowly. Least response time fails as a control loop: a backend that is briefly fast gets a burst, slows down, gets starved, recovers, and oscillates. IP hash fails on NAT: a mobile carrier's thousands of subscribers share one source address and land on one backend. Consistent hashing fails on hot keys, where one key is simply too popular for the node that owns it.</p>
+
+<h4>Choosing by what you can observe</h4>
+<p>Do not use a latency algorithm if you cannot measure per-endpoint latency reliably; you will be steering on noise. For stateless HTTP, power-of-two-choices or least-connections is a robust default; weighted variants matter when hosts genuinely differ; locality-aware policies (prefer the same zone, spill over when saturated) cut cross-zone cost without giving up failover. Whatever you choose, add slow start: a newly joined backend should ramp its share over a minute or two, or it receives a full share of traffic while its caches are cold and becomes the slow backend that the algorithm then avoids.</p>
+
+<h4>Failover dynamics</h4>
+<p>The algorithm is only half the behaviour; the other half is what happens when membership changes. A removed backend must be drained, not cut: stop sending new requests, let in-flight ones finish, then close. Retries multiply load exactly when the system is already struggling, so cap them with a retry budget (retries as a fraction of total requests) rather than a per-request count of three. When a backend rejoins, slow start prevents a stampede. And check the algorithm under a single slow node, not just a dead one - the dead node is the easy case that every balancer handles.</p>
+
+<div class="codeWrap"><pre><code># Python 3.12 - round robin versus a queue-aware pick when one server is 20x slower
+import itertools
+import random
+from dataclasses import dataclass
+
+@dataclass
+class Server:
+    service_s: float           # mean service time
+    busy_until: float = 0.0
+
+def run(picker, arrivals, rng):
+    waits = []
+    for t in arrivals:
+        s = picker()
+        start = max(t, s.busy_until)
+        waits.append(start - t)
+        s.busy_until = start + rng.expovariate(1 / s.service_s)
+    return sorted(waits)
+
+rng = random.Random(7)
+arrivals, t = [], 0.0
+for _ in range(50_000):
+    t += rng.expovariate(2_000)          # 2,000 requests per second
+    arrivals.append(t)
+
+def round_robin(servers):
+    ring = itertools.cycle(servers)
+    return lambda: next(ring)
+
+def least_busy(servers):
+    # what least-connections approximates when it can see queue depth
+    return lambda: min(servers, key=lambda s: s.busy_until)
+
+for name, make in [("round-robin", round_robin), ("least-busy", least_busy)]:
+    rng = random.Random(7)
+    servers = [Server(0.001), Server(0.001), Server(0.001), Server(0.020)]
+    waits = run(make(servers), arrivals, rng)
+    p99 = waits[int(len(waits) * 0.99)]
+    print(f"{name:12s} mean {sum(waits) / len(waits) * 1000:8.2f} ms   p99 {p99 * 1000:10.2f} ms")</code></pre></div>
+
+<h3 id="ch8-health" data-toc>8.3 Health Checks and Outlier Ejection</h3>
+<p class="topic-desc">A health check is a sensor, and every sensor has a failure mode: false positives remove capacity, false negatives send traffic to a broken backend. Design for both.</p>
+
+<h4>Three kinds of health</h4>
+<p>Keep them separate, because they trigger different actions. <strong>Liveness</strong> answers "is this process wedged?" and its only correct response is a restart. It must check local state only - the event loop is turning, the main thread is not deadlocked - and must never check a dependency, or a database outage restarts the entire fleet. <strong>Readiness</strong> answers "should this instance receive traffic right now?" and its response is removal from the pool, not a restart. It covers warm-up, graceful drain, and per-instance ability to serve. <strong>Deep or synthetic health</strong> answers "is the product working end to end?" and is for alerting and global traffic management, not for per-pod routing. A fourth, the startup probe, exists so a slow boot is not mistaken for a failed liveness check.</p>
+
+<h4>Active versus passive checks</h4>
+<p>Active checks probe on a schedule: interval, timeout, <code>fall</code> failures to mark down, <code>rise</code> successes to mark up. They detect a dead process or a hung listener quickly and generate no dependency load if the endpoint is honest. Passive checks watch real traffic: consecutive 5xx, connection errors, timeouts, latency - they detect the gray failures that a shallow <code>/healthz</code> cannot see, at no extra request cost, but they need traffic to observe and they punish shared upstream failures. Run both: active for hard-down, passive ejection for degraded. Keep the probe cheap and unauthenticated (or consistently authenticated), and never let it hit the database on every pod every second - twenty pods times a 1 s interval is twenty queries per second of pure probe load.</p>
+
+<h4>Outlier ejection</h4>
+<p>Outlier detection is the balancer's immune system: when an endpoint returns too many errors in a window, eject it from the pool for a time-boxed period. In Envoy the knobs that matter are <code>consecutive_5xx</code>, <code>interval</code>, <code>base_ejection_time</code>, a success-rate trigger, <code>max_ejection_percent</code> as the safety valve (never eject the whole cluster), and <code>split_external_local_origin_errors</code> so a local connection failure is not counted against the upstream's own 5xx rate. Ejection is temporary by design; a returned endpoint should get slow start rather than a full share. Without a cap, a bug in the health logic can eject 100% of the pool and turn a partial failure into a total one.</p>
+
+<h4>Cascades, flapping and draining</h4>
+<p>The classic self-inflicted outage: every pod's readiness check pings the shared database, the database has a hiccup, every pod reports unready, the load balancer has no backends, and the service is down even though the pods are fine. Readiness should reflect what the <em>instance</em> can do, or the check should degrade gracefully rather than fail closed on a shared dependency. Add flap damping so a backend oscillating between up and down is not repeatedly flooded and drained. Finally, make removal graceful: on shutdown, fail readiness first, keep serving for a drain period longer than the longest expected request, and only then stop accepting. In Kubernetes that means a <code>preStop</code> sleep or an explicit drain, and a <code>terminationGracePeriodSeconds</code> that matches reality.</p>
+
+<div class="codeWrap"><pre><code># Envoy - passive ejection is what saves you when health checks are too slow
+clusters:
+  - name: payments
+    connect_timeout: 0.25s
+    type: STRICT_DNS
+    lb_policy: LEAST_REQUEST
+    outlier_detection:
+      consecutive_5xx: 5
+      interval: 10s
+      base_ejection_time: 30s
+      max_ejection_percent: 50        # never eject the whole cluster
+      enforcing_consecutive_gateway_failure: 100
+      success_rate_minimum_hosts: 2
+      success_rate_request_volume: 100
+      split_external_local_origin_errors: true
+    load_assignment:
+      cluster_name: payments
+      endpoints:
+        - lb_endpoints:
+            - endpoint: { address: { socket_address: { address: payments-a, port_value: 8443 } } }
+            - endpoint: { address: { socket_address: { address: payments-b, port_value: 8443 } } }</code></pre></div>
+
+<div class="codeWrap"><pre><code>// Go 1.26 - liveness is about the process, readiness about traffic
+package health
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+func Liveness(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK) // never check the database here
+}
+
+func Readiness(dep interface {
+	Ping(context.Context) error
+}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 200*time.Millisecond)
+		defer cancel()
+		if err := dep.Ping(ctx); err != nil {
+			// Return 503 only if this pod truly cannot serve; a shared
+			// dependency failing should degrade, not evacuate the fleet.
+			http.Error(w, "dependency unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}</code></pre></div>
+
+<h3 id="ch8-sticky" data-toc>8.4 Sticky Sessions</h3>
+<p class="topic-desc">Affinity is a trade: you buy locality with balance, failover and deployability. Make the trade consciously.</p>
+
+<h4>Why affinity exists</h4>
+<p>Sticky sessions exist because some state lives on one instance. The classic case is an in-memory HTTP session: the user logs in, the session object is a hash map field on one process, and the next request must reach the same process. Adjacent cases are cache locality (a per-instance cache is only useful if requests keep arriving), long-lived connections (WebSockets, SSE, streaming uploads) that are pinned by the protocol itself, and partitioned consumers (a Kafka consumer owning a partition, a game room living in one process). In each case the request is not interchangeable; the backend has state the others do not. The question is always whether that state should live there.</p>
+
+<h4>Mechanisms and their failure modes</h4>
+<p><strong>Cookie affinity</strong> injects a cookie naming the backend; it survives client IP changes and is the most correct form of stickiness. It fails when clients ignore cookies (some API clients), when the cookie outlives the backend, and when a user's second device gets a different backend. <strong>Source-IP hash</strong> needs no cooperation from the client but fails badly on NAT - a carrier or a corporate proxy puts thousands of users on one backend - and on mobile clients whose address changes mid-session. <strong>Consistent hashing on a business key</strong> (user id, room id, URL) is the most predictable and rebalances minimally when the pool changes, at the cost of hot keys. All three share the core failure: when the pinned backend dies or is removed during a deploy, the state on it dies with it, and the user sees a logout or a lost upload. Affinity also fights autoscaling, because new instances get no traffic until connections churn.</p>
+
+<h4>The alternative: externalise the state</h4>
+<p>For ordinary HTTP sessions the better answer is to remove the reason for stickiness: put the session in Redis (or a signed cookie), and any instance can serve any request. That adds a hop and a shared failure domain, but it makes the fleet stateless, deployable and elastic, and it is what almost every web framework now expects. A JWT moves the state to the client and removes the store, at the cost of hard revocation - you cannot log out a token that has already been issued without a denylist, which is a store again. Keep stickiness where the protocol or the data model genuinely requires it: WebSocket connections, streaming responses, partitioned consumers, and per-key caches that are expensive to rebuild.</p>
+
+<h4>Operational rules</h4>
+<p>If you must be sticky: set the cookie <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code>, with a bounded TTL; never put PII in it; always have a failover path that re-creates state if the pinned backend is unavailable; cap the lifetime of long-lived connections so clients eventually rebalance; drain and re-pin on deploys; and monitor per-backend session counts, not just connection counts, or a hot backend will look fine until it falls over. During blue/green deploys, affinity will pin users to the old colour until their cookies expire - so either accept a slow rollout or version the cookie.</p>
+
+<div class="codeWrap"><pre><code># HAProxy 3.2 - cookie affinity with a failover path
+backend app
+    balance leastconn
+    cookie SRV insert indirect nocache httponly secure
+    server app1 10.0.3.11:8080 check cookie s1
+    server app2 10.0.3.12:8080 check cookie s2
+    # If app1 dies, requests are re-routed to app2 and the session must
+    # be rebuildable there - affinity is a hint, never a guarantee.</code></pre></div>
+
+<div class="codeWrap"><pre><code>// Node 22 / Express 5 - the sticky-free alternative: shared session store
+import express from "express";
+import session from "express-session";
+import RedisStore from "connect-redis";
+import { createClient } from "redis";
+
+const redis = createClient({ url: process.env.REDIS_URL });
+await redis.connect();
+
+const app = express();
+app.set("trust proxy", 1);
+app.use(session({
+  name: "sid",
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  store: new RedisStore({ client: redis, prefix: "sess:" }),
+  cookie: { httpOnly: true, secure: true, sameSite: "lax", maxAge: 60 * 60 * 1000 },
+}));</code></pre></div>
+
+<h3 id="ch8-gtm" data-toc>8.5 Global Traffic Management</h3>
+<p class="topic-desc">Between the user and your first data centre sits a system you do not control: DNS, BGP and the resolvers in between. Global traffic management is the art of being honest about that.</p>
+
+<h4>DNS-based GTM, and what it cannot do</h4>
+<p>DNS steering - latency-based, geo-based, weighted, failover records with health checks - is the default because it is available everywhere and needs no hardware. It is also coarse and slow. Answers are cached by resolvers and clients for the TTL, and many resolvers ignore short TTLs; failover therefore takes the health-check detection time plus the remaining TTL, which is minutes, not seconds. A health check attached to a DNS record can only see the endpoint from where the checker runs. Clients with long-lived connections keep talking to the old address regardless of the new answer. And negative caching (the SOA minimum) can keep a broken name broken longer than any TTL you set. DNS is a routing hint, not a load balancer.</p>
+
+<h4>Anycast and BGP versus DNS</h4>
+<p>Anycast announces the same IP prefix from many locations; BGP sends each user to the nearest one, per packet and per connection, with failover measured in BGP convergence (seconds to tens of seconds) rather than DNS TTL. It is how CDNs and global load balancers work, and it is the only mechanism that fails over without the client doing anything. The costs are real: you need address space and an ASN (or a provider), routing changes break existing TCP connections, multi-path can flap, and debugging means understanding which site a given user actually reached. In practice the two compose - anycast at the edge, DNS to choose a region or a cluster - and the design question is which layer owns which decision.</p>
+
+<h4>Routing on more than geography</h4>
+<p>Once you can steer, the policy becomes the interesting part. Active-passive buys simplicity and wastes capacity; active-active buys capacity and forces a story for cross-region writes and data residency; weighted routing lets you shift 5% of traffic to a new region before committing. Regulatory residency is a routing constraint - EU users to EU infrastructure - and it must be enforced at the data layer, not just at DNS, because a misrouted request still writes to the wrong database. And capacity planning must include failover: if two regions each run at 50% and one fails, the survivor is at 100%, not at 50% with headroom. Test that by draining a region on purpose.</p>
+
+<h4>Failure modes and how to test them</h4>
+<p>The failure modes are grimly predictable: DNS failover that never happens because a resolver cached the record; failback storms as everyone returns to the recovered region at once; split brain when both regions believe they are primary; health checks that evict a healthy region because a shared dependency is down; and TTL 0 that is honoured by nobody. Write the failover runbook, then run it: withdraw one region's advertisement in a game day, watch what clients do, and measure the real time to recovery. The answer is always larger than the TTL suggests.</p>
+
+<div class="codeWrap"><pre><code># shell - what a client actually sees when GTM answers
+$ dig +noall +answer sho.rt
+sho.rt.        60  IN  A  203.0.113.10
+sho.rt.        60  IN  A  203.0.113.20
+
+# After a regional failure the same query returns only the survivor,
+# but only once every resolver between you and authoritative DNS expires.
+$ dig +short sho.rt
+203.0.113.20</code></pre></div>
+
+<div class="codeWrap"><pre><code># Terraform - latency routing with health checks is DNS GTM's core
+resource "aws_route53_record" "api_use1" {
+  zone_id        = aws_route53_zone.main.zone_id
+  name           = "api.example.com"
+  type           = "A"
+  set_identifier = "us-east-1"
+
+  latency_routing_policy {
+    region = "us-east-1"
+  }
+  health_check_id = aws_route53_health_check.api_use1.id
+
+  alias {
+    name                   = aws_lb.api_use1.dns_name
+    zone_id                = aws_lb.api_use1.zone_id
+    evaluate_target_health = true
+  }
+}</code></pre></div>
+
+<h3 id="ch8-config" data-toc>8.6 Configuring Nginx and HAProxy</h3>
+<p class="topic-desc">The difference between a working proxy and a fragile one is usually four timeout values and one keepalive setting.</p>
+
+<h4>nginx: upstreams, keepalive and retries</h4>
+<p>nginx as an L7 edge needs an explicit upstream block with <code>least_conn</code> (the default round robin ignores queue depth), a shared memory zone so health state is visible across worker processes, and <code>keepalive</code> so nginx reuses upstream connections instead of opening one per request and exhausting ephemeral ports. On the proxy side, set <code>proxy_http_version 1.1</code> and clear the <code>Connection</code> header or keepalive does nothing. Set all three timeouts deliberately: <code>connect</code> short (a second), <code>send</code> and <code>read</code> bounded by what the slowest legitimate endpoint does. Enable retries only for idempotent methods and only for errors that mean the upstream did not process the request - retrying a POST that already committed is how you get duplicate payments.</p>
+
+<h4>HAProxy: frontends, backends and checks</h4>
+<p>HAProxy separates the frontend (what listens, TLS, ACLs) from the backend (servers, balancing, health). For HTTP backends, <code>option httpchk GET /healthz</code> with <code>http-check expect status 200</code> is an active check; <code>inter</code>, <code>fall</code> and <code>rise</code> control its speed and damping. <code>timeout http-request</code> is the slowloris defence, <code>timeout connect</code> protects against black-holed upstreams, and <code>timeout client/server</code> bound the rest. <code>balance leastconn</code> suits long-lived requests; <code>roundrobin</code> is fine for uniform short ones. Enable <code>option httplog</code> and log the backend, the retries and the termination state, or you will debug failovers blind.</p>
+
+<h4>What each timeout protects against</h4>
+<p>A timeout is not a performance knob; it is a resource bound. <code>client_header_timeout</code> / <code>timeout http-request</code> stop a slowloris client from holding a worker forever. <code>connect</code> stops a black-holed upstream from consuming connection slots. <code>read</code>/<code>server</code> stops one hung request from pinning a slot indefinitely. <code>keepalive_timeout</code> decides how long idle connections consume file descriptors. The rule that prevents most 502/504 mysteries: the load balancer's idle timeout must be <em>longer</em> than the upstream's, so the upstream closes first; otherwise the balancer reuses a connection the backend has already closed and reports a 502 on a perfectly healthy backend.</p>
+
+<div class="codeWrap"><pre><code># nginx 1.28 - an L7 edge with upstream keepalive and passive health
+worker_processes auto;
+
+events { worker_connections 8192; }
+
+http {
+    keepalive_timeout     75s;
+    client_header_timeout 10s;    # slowloris
+    client_body_timeout   10s;
+    send_timeout          30s;
+
+    upstream api {
+        zone api 64k;            # shared health counters across workers
+        least_conn;
+        server 10.0.2.11:8080 max_fails=3 fail_timeout=10s;
+        server 10.0.2.12:8080 max_fails=3 fail_timeout=10s;
+        keepalive 128;           # idle connections kept to each upstream
+    }
+
+    server {
+        listen 443 ssl;
+        http2 on;
+
+        location /api/ {
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Request-Id $request_id;
+            proxy_connect_timeout 1s;
+            proxy_send_timeout    10s;
+            proxy_read_timeout    10s;
+            proxy_next_upstream error timeout http_502 http_503;
+            proxy_next_upstream_tries 2;
+            proxy_pass http://api;
+        }
+    }
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># HAProxy 3.2 - frontend/backend split with active checks and a drain
+global
+    maxconn 50000
+    nbthread 4
+
+defaults
+    mode http
+    option httplog
+    timeout connect      1s
+    timeout client      30s
+    timeout server      30s
+    timeout http-request 10s     # slowloris
+    retries 2
+
+frontend edge
+    bind :443 ssl crt /etc/haproxy/certs/api.pem
+    acl is_api path_beg /api/
+    use_backend api if is_api
+    default_backend web
+
+backend api
+    balance leastconn
+    option httpchk GET /healthz
+    http-check expect status 200
+    default-server inter 2s fall 3 rise 2 slowstart 30s
+    server api1 10.0.2.11:8080 check weight 100
+    server api2 10.0.2.12:8080 check weight 100
+
+backend web
+    balance roundrobin
+    server web1 10.0.3.11:8080 check
+    server web2 10.0.3.12:8080 check</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch9-distributed-basics" data-toc>9 &middot; Day 9: Distributed Systems Foundations</h2>
+<p class="topic-desc">Everything above this point assumes a machine that either works or does not. Distribution replaces that assumption with partial failure, unsynchronised clocks and messages that may be lost, delayed or duplicated - and the rest of system design is consequences.</p>
+
+<h3 id="ch9-failure-models" data-toc>9.1 Failure Models and the Fallacies</h3>
+<p class="topic-desc">You cannot test a system against a failure model you never wrote down.</p>
+
+<h4>The failure zoo</h4>
+<p>A <strong>crash-stop</strong> node halts and stays halted - the easiest model, and the one most tests assume. <strong>Crash-recovery</strong> allows it to come back with volatile memory lost and disk state intact, which is why anything that must survive a restart is written down before it is acknowledged. <strong>Omission</strong> failures drop messages, on send or on receive. <strong>Timing</strong> failures delay them arbitrarily, which is the honest model of a congested network. <strong>Byzantine</strong> failures are arbitrary, including lying - the right model for adversarial or partially untrusted hardware, and far too expensive for a cluster you own.</p>
+<p>The model that actually bites in production is the <strong>gray failure</strong>: a node that is up, answers health checks, and serves 40% errors or takes ten seconds per request. It is invisible to crash detectors and visible to users. That gap is why outlier ejection, latency SLOs and end-to-end synthetic checks exist - they observe the thing the node cannot self-report.</p>
+
+<h4>The fallacies, and what each costs</h4>
+<table>
+<tr><th>Fallacy</th><th>What it costs when believed</th></tr>
+<tr><td>The network is reliable</td><td>No retries, no idempotency, one dropped packet is a lost write</td></tr>
+<tr><td>Latency is zero</td><td>Chatty designs; N+1 calls; a page that needs 40 round trips</td></tr>
+<tr><td>Bandwidth is infinite</td><td>Unpaginated responses, huge payloads, surprise egress bills</td></tr>
+<tr><td>Topology doesn't change</td><td>Hard-coded hosts, no discovery, routing to a decommissioned node</td></tr>
+<tr><td>There is one administrator</td><td>Config drift, undocumented changes, two people fixing the same thing</td></tr>
+<tr><td>Transport cost is zero</td><td>Serialisation and copy costs ignored in hot paths</td></tr>
+<tr><td>The network is homogeneous</td><td>One timeout for a local call and a transatlantic call</td></tr>
+<tr><td>Security is not needed</td><td>Plaintext service traffic, unauthenticated internal APIs</td></tr>
+</table>
+<p>Two modern additions belong on the list: <em>clocks are synchronised</em> (they are approximately, and the error is exactly what leases assume away) and <em>the cloud is one machine</em> (it is a collection of failure domains with a shared control plane that can also fail).</p>
+
+<h4>Timeouts, retries and partial failure</h4>
+<p>A timeout is not a failure signal; it is an <em>ambiguity</em>. The request may have committed and the response been lost, so retrying can duplicate the effect and not retrying can lose it. That is why retries are safe only for idempotent operations or when paired with an idempotency key (9.7). Use a deadline that propagates across hops - a budget of two seconds total, not two seconds at each of five services - and jitter every retry so a fleet does not synchronise. Cap retries with a retry budget rather than a per-request count, add a circuit breaker so a failing dependency is not hammered, and shed load at the edge when queues grow. Hedged requests (send a duplicate after p95, cancel the loser) cut tail latency but are dangerous for anything with side effects.</p>
+
+<h4>Designing for a model</h4>
+<p>Pick the weakest model you must survive and write it down. If you assume crash-stop but reality is gray failure, your health checks and balancers need to cover the gap. If you assume a partially synchronous network, you can rely on timeouts for liveness but not for safety. If you assume no Byzantine faults, you still must assume compromise at the security boundary, which is Byzantine by another name. The model is not a theoretical label: it decides whether you need fencing tokens, quorums, idempotency keys or none of the above - and the cost of assuming a stronger model than reality is an outage you cannot reproduce.</p>
+
+<div class="codeWrap"><pre><code>// Go 1.26 - a timeout tells you nothing about whether the write happened
+package charge
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+func Pay(ctx context.Context, client *http.Client, req *http.Request) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	resp, err := client.Do(req.WithContext(ctx))
+	if err != nil {
+		// Unknown outcome: the charge may have succeeded. Reconcile by
+		// idempotency key; do not silently retry a non-idempotent POST.
+		return fmt.Errorf("charge: outcome unknown, will reconcile: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("charge: status %d", resp.StatusCode)
+	}
+	return nil
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># Python 3.12 - retry only what is safe, with full jitter
+import random
+import time
+
+import requests
+
+def get_with_retry(url: str, tries: int = 5) -> requests.Response:
+    for attempt in range(tries):
+        try:
+            r = requests.get(url, timeout=(1, 3))
+            if r.status_code &lt; 500:      # 4xx will not heal on retry
+                return r
+        except (requests.ConnectionError, requests.Timeout):
+            pass
+        time.sleep(random.uniform(0, min(8, 0.2 * 2 ** attempt)))  # full jitter
+    raise RuntimeError(f"giving up after {tries} tries")</code></pre></div>
+
+<h3 id="ch9-consistency" data-toc>9.2 Consistency Models</h3>
+<p class="topic-desc">A consistency model is a promise about which values a read can return. Choose the promise per operation, not per system.</p>
+
+<h4>The spectrum</h4>
+<p><strong>Linearizability</strong> is the strongest single-object guarantee: every operation appears to take effect atomically at a moment between its invocation and its response, in real-time order. A read after an acknowledged write must see it. <strong>Sequential consistency</strong> keeps each client's program order but may interleave clients arbitrarily; <strong>causal consistency</strong> respects happens-before - if you saw a message, you cannot see a state before it - while leaving concurrent writes unordered. The <strong>session guarantees</strong> are the cheap, practical middle: read-your-writes, monotonic reads (never go backwards in time), monotonic writes, writes-follow-reads. <strong>Eventual consistency</strong> promises only convergence if writes stop - it says nothing about what you see meanwhile, which is why it is the easiest promise to make and the hardest to reason about.</p>
+<p>Also separate <em>serializability</em> (a transaction guarantee about interleaving) from linearizability (a real-time guarantee about single objects). "Strict serializable" is both, and it is what people mean when they say strong consistency for a database.</p>
+
+<h4>CAP and PACELC, honestly</h4>
+<p>CAP says only this: during a network partition you must choose consistency or availability for the affected data. It is not a taxonomy of systems - most systems are CP for some operations and AP for others - and it says nothing about the 99.9% of the time when there is no partition. PACELC completes it: <em>if</em> a partition, choose A or C; <em>else</em>, choose latency or consistency. That second clause is the everyday trade: synchronous replication costs a cross-region round trip on every write, async replication costs you the tail of the log on failover. A shortener can serve analytics reads eventually and redirect reads from a lagging replica, but a password change must be read-your-writes. Choosing per operation is what real systems do.</p>
+
+<h4>Quorums and what they actually buy</h4>
+<p>With N replicas, writing to W and reading from R, <code>R + W &gt; N</code> guarantees that every read set intersects every write set, so a read can see the latest acknowledged write. That is the appeal, and it is weaker than it sounds. If the system uses sloppy quorums and hinted handoff, the intersecting replica may be a temporary stand-in; without versioning and read repair, a stale replica can still answer; and two concurrent writes both succeed, so you still need a conflict resolution rule, and last-write-wins loses one of them. Quorum reads give you <em>read-your-writes-ish</em> consistency at best, not linearizability - linearizable reads need a read lease, a read index round trip or consensus.</p>
+
+<h4>Choosing per operation</h4>
+<p>Strong consistency where coordination pays: money, uniqueness, authentication, inventory reservations. Eventual consistency where it does not: feeds, counters, analytics, presence, "likes". Between them sit the session guarantees, which recover most of the user-visible behaviour of strong consistency for almost none of the cost - pin a user to their write for a couple of seconds, keep them on one replica per session, carry a causal token between requests. CRDTs are the right tool when concurrent updates are commutative by nature (counters, sets, presence maps); they are the wrong tool when a human must resolve a conflict. And the cost is always the same: the stronger the promise, the more coordination, the higher the latency and the worse the availability under partition.</p>
+
+<div class="codeWrap"><pre><code># Python 3.12 - read-your-writes breaks as soon as a replica is involved
+async def update_email(pool, user_id: int, email: str) -&gt; None:
+    await pool.execute("UPDATE users SET email = $1 WHERE id = $2", email, user_id)
+
+async def read_email(pool, user_id: int) -&gt; str:
+    return await pool.fetchval("SELECT email FROM users WHERE id = $1", user_id)
+
+# primary and replica are separate pools: the write hits the primary, the
+# read may hit a replica that has not replayed it yet.
+await update_email(primary, 42, "new@example.com")
+assert await read_email(replica, 42) == "new@example.com"   # may fail
+
+# Fix: pin the session to the primary for a short window after its own write,
+# or carry the primary's LSN in a token and read a replica only once it has
+# replayed past that LSN.
+async def read_email_after_write(session, user_id: int) -&gt; str:
+    if session.seconds_since_write &lt; 2:
+        return await read_email(session.primary, user_id)
+    return await read_email(session.replica, user_id)</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL 18 - durability and replication visibility are separate knobs
+SET synchronous_commit = 'on';            -- local WAL flush (the default)
+SET synchronous_commit = 'remote_write';  -- standby received and wrote it
+SET synchronous_commit = 'remote_apply';  -- standby replayed it: replica reads are safe
+
+SHOW synchronous_standby_names;
+-- 'ANY 1 (replica_a, replica_b)' - at least one standby must acknowledge</code></pre></div>
+
+<h3 id="ch9-consensus" data-toc>9.3 Consensus: Paxos and Raft</h3>
+<p class="topic-desc">Consensus is how a set of unreliable machines agrees on one value or one log. It is the most expensive primitive you can use, so use it for the smallest possible state.</p>
+
+<h4>What consensus solves, and what it does not</h4>
+<p>Consensus gives a set of processes a way to agree on a single value - and, by running one instance per log slot, on an ordered log that every replica applies identically. That log is the foundation for leader election, cluster membership, configuration, distributed locks, atomic commit and replicated state machines. The guarantees are precise: <em>safety</em> (agreement, validity, integrity) holds always, even under partitions and crashes; <em>liveness</em> holds only while a majority is available and the network eventually delivers messages (partial synchrony). It does not give you a synchronised clock, it does not make a single-node state machine scale, and it does not survive arbitrary bugs in the state machine you replicate. And linearizable reads are not free even with consensus - you still need a read index or a lease to avoid reading stale follower state.</p>
+
+<h4>Paxos in one page</h4>
+<p>Paxos has proposers, acceptors and learners. A proposer sends <code>prepare(n)</code>; an acceptor promises not to accept anything numbered below <code>n</code> and returns the highest-numbered value it has already accepted. If a majority promises, the proposer sends <code>accept(n, v)</code>, where <code>v</code> is the value from the highest promise or its own if none. An acceptor accepts if it has not promised higher, and a majority accepting decides <code>v</code>. Safety comes from the majority intersection: any two majorities share an acceptor, so a later round cannot ignore an earlier decision. The catch is liveness: duelling proposers can starve each other forever. Multi-Paxos is the practical version - elect a distinguished proposer once, then skip phase 1 for every subsequent slot. The gap between the three-paragraph Paxos and a working Multi-Paxos is where most of the engineering lives.</p>
+
+<h4>Raft in one page</h4>
+<p>Raft divides the problem into leader election, log replication and safety, all organised by <em>terms</em> - monotonically increasing epochs in which at most one leader exists. A candidate requests votes with its last log index and term; voters grant only if the candidate's log is at least as up to date, which is what guarantees that an elected leader already holds every committed entry. The leader appends entries and replicates with <code>AppendEntries</code>; the log-matching property (same index and term implies identical prefix) keeps replicas consistent, and the leader repairs divergent tails by rewinding <code>nextIndex</code>. An entry is committed once it is stored on a majority <em>and</em> it belongs to the leader's current term - older entries commit indirectly. Randomised election timeouts break ties. Raft is not necessarily faster than Paxos, but it is far easier to implement correctly, which is why etcd, Consul and many databases use it.</p>
+
+<h4>The cost, and how to operate it</h4>
+<p>Every consensus write costs one round trip to a majority plus a durable fsync - a few milliseconds within a region, tens to hundreds across one. That is fine for metadata and catastrophic for a per-click counter. Batch entries, pipeline proposals, and keep the replicated state small: use consensus to elect a leader or store a configuration, then let the leader serve the bulk of the work without going through the log. Run three or five voters, never two, and place them so that the majority you need is the one you can afford to reach. Do not write your own: etcd, ZooKeeper, Consul and the consensus layer inside your database have survived years of adversarial testing, and the failure modes of a subtly wrong implementation are silent data loss.</p>
+
+<div class="codeWrap"><pre><code># etcd 3.6 - one consensus round trip, expressed as a transaction
+# Acquire the lock only if the key has never been written (version 0).
+etcdctl txn &lt;&lt;'EOF'
+version("locks/orders/17") = "0"
+
+put locks/orders/17 "holder=api-3,fence=41"
+
+get locks/orders/17
+EOF</code></pre></div>
+
+<h3 id="ch9-leader-election" data-toc>9.4 Leader Election and Quorum</h3>
+<p class="topic-desc">Quorums decide who may be leader; leases and fencing decide whether anyone believes it.</p>
+
+<h4>Quorum arithmetic</h4>
+<p>In a cluster of <code>n</code> voters a majority is <code>floor(n/2) + 1</code>, and it tolerates <code>n - quorum</code> failures: three nodes tolerate one, four also tolerate one (and cost more), five tolerate two. Even-sized clusters are a common mistake - they add cost and latency without adding fault tolerance. Placement matters as much as size: with two nodes in region A and one in region B, A can form a quorum alone and B cannot elect anything, so a partition leaves B read-only or dead. If you want both regions to keep serving, you need a witness in a third location and an even split - and then neither region alone has a majority, which is the point. Write the partition table for every deployment you run.</p>
+
+<h4>Leases and clocks</h4>
+<p>A leader lease - "I may act as leader until time T" - is fast, because followers can serve reads locally without asking anyone. It is also only as safe as the clock assumption behind it: if a leader is paused (a GC stop, a VM migration) past its lease and another node is elected, two nodes can believe they are leader. Leases are a performance optimisation layered on consensus, not a substitute for it. The standard fix is a <strong>fencing token</strong>: every election issues an increasing number, and every resource the leader touches rejects writes carrying an older token. The leader may be wrong about being leader; the storage layer is not.</p>
+
+<h4>Election dynamics</h4>
+<p>Randomised election timeouts spread votes so one candidate usually wins quickly; split votes resolve on the next round. Pre-vote stops a node that was partitioned away from bumping the term and disrupting a healthy leader when it rejoins. Check-quorum and leader stickiness prevent a leader from serving during a partition and force it to step down. Frequent elections are a symptom, not a solution: check CPU throttling, GC pauses, network loss and clock jumps before tuning timeouts. And a leader that is alive but slow will hold the election until it is removed - which is why the followers' timeout must be shorter than the time the product can tolerate.</p>
+
+<h4>Fencing at the storage layer</h4>
+<p>The lock service issues the token, but the resource must check it. A worker that acquired fence 41, got paused, and resumes after another worker took fence 42 still believes it holds the lock; only a storage layer that rejects <code>fence &lt; 42</code> prevents the split-brain write. This is the difference between an advisory lock and a safe one. The same principle appears in object stores (conditional writes on a version), in ZooKeeper (zxid ordering), in S3 (ETag conditions) and in Kubernetes (resource versions). If the protected resource cannot check a token, the lock is a coordination hint, and you should say so in the design document.</p>
+
+<div class="codeWrap"><pre><code>-- The lock service issues an increasing fence; the resource must check it.
+CREATE TABLE jobs (
+  id    bigint PRIMARY KEY,
+  state text   NOT NULL,
+  fence bigint NOT NULL
+);
+
+-- A worker that held fence 41 when it was paused comes back and writes:
+UPDATE jobs
+   SET state = 'done', fence = $1       -- $1 = this worker's fence
+ WHERE id = 17 AND fence &lt;= $1;         -- stale holders match zero rows
+-- Always check the affected row count: zero means "you are not the leader".</code></pre></div>
+
+<div class="codeWrap"><pre><code># A cluster of n tolerates f failures only while a majority remains.
+for n in (3, 4, 5, 6, 7):
+    quorum = n // 2 + 1
+    print(f"{n} nodes -&gt; quorum {quorum}, tolerates {n - quorum}")</code></pre></div>
+
+<h3 id="ch9-replication" data-toc>9.5 Replication and Split Brain</h3>
+<p class="topic-desc">Replication buys durability, read capacity and failover - and hands you lag, data loss windows and the possibility of two primaries.</p>
+
+<h4>Topologies</h4>
+<p><strong>Single-leader</strong> is the default: one primary accepts writes, replicas apply its log. It is simple to reason about, gives strong reads from the leader, and scales reads with replicas; the leader is the write bottleneck and the failover unit. <strong>Multi-leader</strong> lets each region write locally and reconcile later - excellent write latency, but concurrent writes to the same row must be resolved, and last-write-wins silently loses data. <strong>Leaderless</strong> (Dynamo-style) lets any replica accept a write and uses quorums plus read repair - highly available, no ordering, conflicts again. Independently of topology, decide the replication factor and placement: across racks for one failure domain, across regions for another.</p>
+
+<h4>Synchronous versus asynchronous</h4>
+<p>Async replication acknowledges the write before any replica has it: the failover may lose whatever tail was in flight, so the recovery point objective is a real number, not zero. Synchronous replication includes the replica in the commit: the RPO becomes zero (for the synchronous set), but the write latency now includes the replica round trip, and the write availability now includes the replica - a slow standby stalls the primary. Semi-synchronous (<code>ANY 1 (a, b)</code>) is the usual compromise: one of the standbys must acknowledge, the others catch up lazily. <code>remote_apply</code> goes further and waits until the standby has replayed the WAL, which is what makes immediate replica reads safe. Whatever you choose, measure the actual lag and set the failover policy's maximum acceptable loss explicitly.</p>
+
+<h4>Split brain</h4>
+<p>Split brain is two nodes accepting writes as primary. Causes: a partition, a false failure detection, an operator starting the old primary "just to check", stale DNS or connection pools still pointing at it. Symptoms are ugly because both sides look healthy: divergent sequences, duplicate IDs, conflicting updates, and a reconciliation problem nobody signed up for. Prevention is not a monitoring problem; it is a quorum problem. Promotion must require a majority via a consensus-backed manager (Patroni, etcd, Consul), and the old primary must be fenced - power off, network isolated, or at minimum prevented from writing at the storage layer - before the new one is promoted. A witness or arbiter exists precisely so a two-node pair cannot both believe they are the majority.</p>
+
+<h4>Failover and rejoin</h4>
+<p>Recovery time is detection plus promotion plus redirection plus client reconnect - measure it, do not estimate it. Promote the most advanced replica (and only one that has all synchronous commits, if RPO zero is the goal), then redirect clients by updating the endpoint, and expect connection pools to keep talking to the old address for a while. The old primary must not simply be started again: fence it, rewind it with <code>pg_rewind</code> (it has a divergent history now), and reattach it as a replica. If the two sides accepted writes, there is no automatic fix - you have two histories and need a reconciliation decision. Test the whole sequence in a game day; the runbook that has never been executed is a hypothesis.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL 18 - postgresql.conf
+-- synchronous_standby_names = 'ANY 1 (replica_a, replica_b)'
+-- synchronous_commit = 'remote_apply'   -- replica reads are then safe
+
+-- Is the replica actually caught up, or just connected?
+SELECT client_addr,
+       state,
+       sent_lsn,
+       replay_lsn,
+       pg_wal_lsn_diff(sent_lsn, replay_lsn) AS replay_lag_bytes,
+       replay_lag
+FROM pg_stat_replication;</code></pre></div>
+
+<div class="codeWrap"><pre><code># patroni.yml - quorum-based failover instead of "whoever notices first"
+scope: orders-pg
+name: pg-a
+restapi:
+  listen: 0.0.0.0:8008
+  connect_address: 10.0.1.11:8008
+etcd3:
+  hosts: ["10.0.9.11:2379", "10.0.9.12:2379", "10.0.9.13:2379"]
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576   # bytes: refuse to lose more than 1 MiB
+    synchronous_mode: true
+    synchronous_node_count: 1
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /data/pg</code></pre></div>
+
+<h3 id="ch9-time" data-toc>9.6 Time and Ordering</h3>
+<p class="topic-desc">Distributed systems have no shared clock, only shared history. Every mechanism that orders events must say which one it relies on.</p>
+
+<h4>Clocks: wall, monotonic, skew and drift</h4>
+<p>The wall clock is a shared convention, not a shared value: each host has its own oscillator, disciplined by NTP, which may slew (gradually adjust) or step (jump). Drift is the oscillator's error rate, skew is the offset between two hosts, and both are small until a VM is paused, a leap second is smeared, or an NTP server becomes unreachable. The monotonic clock is per-host, never goes backwards and has no meaning across hosts - which makes it exactly right for measuring elapsed time and exactly wrong for stamping events. Two events with timestamps <code>t1 &lt; t2</code> may have happened in the opposite order; a timestamp is evidence, not proof.</p>
+
+<h4>Logical clocks</h4>
+<p>A <strong>Lamport clock</strong> is a counter incremented on every local event and on message receipt (<code>max(local, received) + 1</code>). It guarantees that if <code>a</code> happened before <code>b</code> then <code>L(a) &lt; L(b)</code>, but not the converse - the total order it provides is consistent with causality, not identical to it. <strong>Vector clocks</strong> keep one counter per node, so they detect concurrency (two versions neither dominates the other) at the cost of size growing with the number of writers - the reason Dynamo-style stores prune them. <strong>Hybrid logical clocks</strong> combine physical time with a logical counter to give timestamps that stay close to wall time while preserving causality, which is why databases use them for MVCC and why they still cannot tell you the true order of two events on different hosts beyond the uncertainty of their clocks.</p>
+
+<h4>Mechanisms that secretly depend on time</h4>
+<p>Leases, TTLs, token expiry, rate-limit windows, last-write-wins conflict resolution, session timeouts, JWT validation, cache freshness and Kerberos tickets all assume clocks. Most of them are fine when the clock is one machine's (Redis expires keys on the server's own clock), and most are quietly wrong when the clock is the application's across a fleet. Google's Spanner is the famous exception that proves the rule: TrueTime exposes an uncertainty interval and transactions commit-wait past it, turning clock error into latency instead of incorrectness. You rarely have that option, so the practical rule is to keep correctness-critical time in one clock domain - the database - and treat every cross-host timestamp as approximate.</p>
+
+<h4>Practical rules</h4>
+<p>Measure elapsed time with a monotonic clock. Stamp events with the wall clock for human consumption, but order them with a sequence number assigned by one authority. For leases and expiry, use the database's clock (<code>clock_timestamp()</code>, not a cached <code>now()</code>) or the storage layer's TTL, never the application's. Carry server-assigned versions, not client timestamps, so a client with a fast clock cannot overwrite newer data. Allow explicit skew tolerance when validating tokens. And when a design uses last-write-wins, say out loud that a concurrent write is lost - then decide whether that is acceptable or whether you need a CRDT or a server-assigned order.</p>
+
+<div class="codeWrap"><pre><code>-- PostgreSQL 18 - three different "now"s inside one transaction
+BEGIN;
+SELECT now();                  -- transaction start: frozen for every statement
+SELECT pg_sleep(1);
+SELECT now();                  -- still the old value
+SELECT statement_timestamp();  -- start of this statement
+SELECT clock_timestamp();      -- the actual clock, changes mid-statement
+COMMIT;
+
+-- A lease check written with now() in a long transaction can accept a lease
+-- that has already expired by the time the write commits. Use the clock in
+-- the same statement that writes, or better, let the database own the TTL.</code></pre></div>
+
+<div class="codeWrap"><pre><code># Python 3.12 - a Lamport clock gives a total order consistent with causality
+class Lamport:
+    def __init__(self) -&gt; None:
+        self.t = 0
+
+    def tick(self) -&gt; int:                 # local event
+        self.t += 1
+        return self.t
+
+    def send(self) -&gt; int:
+        return self.tick()
+
+    def receive(self, remote: int) -&gt; int:  # message carrying remote timestamp
+        self.t = max(self.t, remote) + 1
+        return self.t
+
+a, b = Lamport(), Lamport()
+m = a.send()          # a: 1
+b.receive(m)          # b: 2
+assert b.t &gt; a.t       # causality respected; wall time never consulted</code></pre></div>
+
+<h3 id="ch9-idempotency" data-toc>9.7 Idempotency and the Exactly-Once Illusion</h3>
+<p class="topic-desc">Messages will be delivered more than once. The only design question is whether a duplicate is harmless.</p>
+
+<h4>Delivery versus effect</h4>
+<p>Three delivery semantics exist: <strong>at-most-once</strong> (may lose, never duplicates), <strong>at-least-once</strong> (never loses, may duplicate - what almost every real queue gives you) and <strong>exactly-once</strong>, which is not a delivery guarantee you can get over an unreliable network with a non-transactional receiver. The two-generals problem is the proof: a sender can never be sure the receiver processed a message, so it must either give up (may lose) or retry (may duplicate). What <em>is</em> achievable is exactly-once <em>effect</em>: at-least-once delivery plus a receiver that makes duplicates harmless. That distinction is the whole section - and the reason "exactly-once" in a vendor deck should always be followed by "semantics, within our boundary".</p>
+
+<h4>Idempotency keys</h4>
+<p>An idempotency key is generated by the <em>client</em> before the first attempt and reused on every retry - a UUID, or a hash of the business operation. The server stores, keyed by (account, operation, key): the request fingerprint, a state (in progress, done, failed) and the response. On a duplicate it returns the stored response instead of repeating the effect; on a duplicate with a different payload it returns 409 rather than silently applying the wrong request; on a concurrent duplicate it waits, or returns 409 telling the client to retry. The record and the effect should commit in the same local transaction, or the record must be written before the effect and reconciled after a crash - which is exactly the outbox/inbox pattern. The dedupe window is a policy: a minute is a cache, a year is a ledger, forever is what money usually needs.</p>
+
+<h4>Consumers, offsets and the redelivery gap</h4>
+<p>A Kafka consumer that commits offsets after processing gets at-least-once: a crash between the database commit and the offset commit redelivers the message. You cannot make those two commits atomic without Kafka transactions, and even then only within Kafka. The practical pattern is an idempotent consumer: in the same database transaction, insert the message's business key into a dedupe table with a unique constraint and apply the effect only if the insert succeeded. Commit the offset after the database commit; a crash in between causes redelivery, the dedupe table absorbs it, and the reverse order - offset first - would lose the effect permanently. Dedupe on an event id, never on a payload hash: two legitimate identical events exist. And never use <code>SETNX</code> with a TTL as your dedupe store - when the key expires or is evicted, a late retry is applied twice, which is the bug the dedupe was supposed to prevent.</p>
+
+<h4>The boundaries of exactly-once</h4>
+<p>Kafka's exactly-once semantics (idempotent producer plus transactions) make consume-transform-produce atomic <em>within Kafka</em>: the output records and the offset commit become one. They do not cover an email, a payment or an HTTP call to another service - those effects happen outside the transaction and can still be duplicated or lost. For external side effects, either the dependency accepts your idempotency key, or you write an outbox row in your transaction and let a relay apply it with retries and reconciliation, or you accept at-least-once and make the effect idempotent. Call the result "effectively-once" and log every dedupe hit; the count is your measure of how often the illusion was load-bearing.</p>
+
+<div class="codeWrap"><pre><code>-- The key, the effect and the response commit together, or not at all.
+BEGIN;
+
+INSERT INTO idempotency (account_id, key, request_hash, state)
+VALUES (42, 'ch_9f2c', 'sha256:7d1e...', 'in_progress')
+ON CONFLICT (account_id, key) DO NOTHING
+RETURNING id;
+-- no row: this is a retry. Read the stored outcome instead:
+--   SELECT state, response FROM idempotency
+--   WHERE account_id = 42 AND key = 'ch_9f2c';
+
+UPDATE accounts SET balance = balance - 2500 WHERE id = 42 AND balance &gt;= 2500;
+
+UPDATE idempotency
+   SET state = 'done', response = '{"charge_id":"ch_1","status":"captured"}'::jsonb
+ WHERE account_id = 42 AND key = 'ch_9f2c';
+
+COMMIT;</code></pre></div>
+
+<div class="codeWrap"><pre><code># Python 3.12 - idempotent consumer: dedupe and effect in one DB transaction
+for msg in consumer:                      # at-least-once: msg may repeat
+    event = json.loads(msg.value())
+    with db.transaction():
+        seen = db.execute(
+            "INSERT INTO processed (consumer, dedupe_key) VALUES (%s, %s) "
+            "ON CONFLICT (consumer, dedupe_key) DO NOTHING RETURNING 1",
+            "billing", event["payment_id"]).fetchone()
+        if seen is not None:              # first delivery: apply the effect
+            apply_payment(event)
+    # Commit the offset only after the DB commit. A crash between the two
+    # redelivers the message and the dedupe table absorbs it; the reverse
+    # order would lose the effect entirely.
+    consumer.commit()</code></pre></div>
+</section>

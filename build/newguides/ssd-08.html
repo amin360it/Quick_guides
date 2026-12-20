@@ -1,0 +1,639 @@
+<section class="chapter">
+<h2 id="ch18-cloud-native" data-toc>18 &middot; Day 18: Cloud-Native Systems and Containers</h2>
+<p class="topic-desc">How modern workloads are packaged, scheduled and provisioned: the real difference between containers and VMs, image hygiene, the Kubernetes control loop, autoscaling, serverless economics, infrastructure as code, and the managed-versus-self-hosted decision.</p>
+
+<h3 id="ch18-containers-vms" data-toc>18.1 Containers versus Virtual Machines</h3>
+<h4>What is actually shared</h4>
+<p>A container is not a small virtual machine. It is a group of ordinary Linux processes that have been given a different view of the machine: namespaces isolate the process tree, network stack, mount table, hostname and IPC; cgroups v2 account for and limit CPU time, memory, process count and I/O. There is no guest kernel to boot and no emulated hardware. <code>uname -r</code> inside a container prints the host kernel version, and the page cache is shared with every other container on the box.</p>
+<p>An image is only the input. An OCI image is a stack of filesystem layers plus a JSON config; a runtime such as <code>runc</code> or <code>crun</code> unpacks it and executes the configured entrypoint. The running container is a process with a filesystem view, not a disk with a computer inside it. That distinction explains both the speed and the security properties that follow.</p>
+<h4>The isolation boundary is not equivalent</h4>
+<p>A VM's boundary is the hypervisor plus hardware virtualization. A container's boundary is the host kernel's syscall interface plus whatever policy you layered on top: seccomp, dropped capabilities, user namespaces, LSMs such as AppArmor or SELinux, and a read-only root filesystem. A container escape is typically a kernel vulnerability, a runtime bug, or a configuration mistake such as privileged mode, a mounted Docker socket, <code>CAP_SYS_ADMIN</code>, or a hostPath mount. Defaults raise the cost of an escape; they do not turn a shared kernel into a hardware boundary.</p>
+<p>For untrusted code - CI runners executing arbitrary pull requests, multi-tenant functions, or plugin sandboxes - use a stronger boundary: microVMs such as Firecracker or Kata Containers, or a user-space kernel such as gVisor, selected through a Kubernetes <code>RuntimeClass</code> or the platform's sandbox option. "Containers are secure enough" is a statement about a workload, not a universal claim.</p>
+<h4>Density, startup and the operational shape</h4>
+<p>A container starts in milliseconds: no kernel boot, no init system, just clone, unshare and exec. A microVM starts in roughly a hundred milliseconds; a general-purpose VM takes seconds to a minute. That gap is what enables per-request sandboxes, rapid horizontal scaling and dense bin-packing. It also changes the failure mode: a leaky container is a process leak on a shared kernel, and noisy neighbours are only as controlled as the cgroup limits you actually set.</p>
+<p>Memory tells the same story in reverse. A VM pays for a guest kernel and its own page cache; containers share the host page cache, so ten containers running the same binary share its pages. That is a real density win and a real isolation loss, and both are consequences of the same design decision.</p>
+<h4>When a VM still wins</h4>
+<p>On macOS and Windows, containers need a Linux VM underneath - WSL2, HyperKit or Lima - so the developer is already running one. Regulated multi-tenancy, different kernels or operating systems, kernel modules, live migration and hardware-level attestation remain VM territory. Most production Kubernetes clusters are VMs as nodes with containers as pods: the two are layers, not rivals. Choose the isolation level per workload, not per company.</p>
+
+<div class="codeWrap"><pre><code># shell - where the boundary actually is
+docker run --rm alpine uname -r          # the host kernel, not a guest
+docker run --rm --cpus 0.5 --memory 256m --pids-limit 128 alpine \
+  sh -c 'cat /sys/fs/cgroup/memory.max; nproc'   # cgroup v2 limits
+
+# a VM boots its own kernel; the hypervisor is the boundary
+limactl start --name dev template://default
+limactl shell dev uname -r               # the guest kernel</code></pre></div>
+
+<h3 id="ch18-image-hygiene" data-toc>18.2 Image and Build Hygiene</h3>
+<h4>Layers are the cache key</h4>
+<p>Every Dockerfile instruction that changes the filesystem creates a layer, and the builder caches it keyed by the parent layer plus the instruction text. A changed instruction invalidates that layer and everything after it. That is why you copy <code>package.json</code>, <code>go.mod</code> or <code>pyproject.toml</code> before the source: dependency resolution is expensive and changes rarely, while source changes constantly.</p>
+<p>It is also why <code>RUN apt-get update</code> and <code>RUN apt-get install</code> in separate layers is a bug. The cached update layer goes stale while the install layer keeps resolving against it, producing 404s months later. Combine them, and clean package lists in the same layer that created them. BuildKit changes the economics further: cache mounts persist across builds without becoming layers, and secret mounts keep credentials out of image history. A secret passed as <code>ARG</code> or <code>ENV</code> is baked into a layer even if a later layer deletes the file - the bytes remain and anyone with the image can extract them.</p>
+<h4>Choose and pin the base</h4>
+<p>The base image is most of your vulnerability surface. A Debian slim base carries a package manager, a shell and dozens of libraries you will never call; a distroless or Chainguard base carries almost nothing, which is excellent for attack surface and awkward when you need to debug inside the container. Alpine is small but uses musl libc, which has different DNS resolution behaviour and can break prebuilt binaries linked against glibc.</p>
+<p>Pin by digest, not by tag. <code>:latest</code> is not a version, and even a version tag is mutable: the same tag can point at a different image tomorrow. A digest is content-addressed and reproducible. Update it deliberately, with a scanner in the loop, rather than discovering a new base at deploy time.</p>
+<h4>Multi-stage builds and the runtime surface</h4>
+<p>Compile in one stage, ship only the artifact in another. The build stage can carry the compiler, headers and test tooling; the runtime stage carries a static binary or a wheel and nothing else. Set a non-root <code>USER</code>, prefer <code>ENTRYPOINT</code> over shell form so signals reach your process, and run the container with a read-only root filesystem where possible.</p>
+<h4>Reproducibility and the supply chain</h4>
+<p>An image is a supply-chain artifact: it should have a digest, an SBOM, provenance describing how it was built, a signature, and a scanning policy that gates deployment. Signing without admission control is theatre; scanning without a rebuild cadence means the first finding arrives after the base is already months stale. The practical loop is: pin, build with attestations, scan, sign, verify at admission, rebuild on a schedule.</p>
+
+<div class="codeWrap"><pre><code># syntax=docker/dockerfile:1.7
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/api /api
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/api"]</code></pre></div>
+
+<div class="codeWrap"><pre><code># shell - multi-arch build with attestations, then sign the digest
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --sbom=true --provenance=mode=max \
+  -t ghcr.io/acme/api:1.4.2 --push .
+
+digest=$(docker buildx imagetools inspect ghcr.io/acme/api:1.4.2 \
+  --format '{{.Manifest.Digest}}')
+cosign sign ghcr.io/acme/api@$digest</code></pre></div>
+
+<h3 id="ch18-k8s-architecture" data-toc>18.3 Kubernetes Architecture</h3>
+<h4>Control plane: the API server is the only door</h4>
+<p><code>kubectl</code> does not talk to the scheduler or the kubelet; it writes to <code>kube-apiserver</code>. The API server authenticates (client certificates, OIDC), authorizes (RBAC), runs mutating and then validating admission (including webhooks), validates the object, and persists it to etcd. Every other component watches that stream. This is why an API server problem looks like "the whole cluster is broken": nothing can be observed or changed without it.</p>
+<p>etcd is a Raft-replicated key-value store and the cluster's source of truth. It wants low-latency fsync - a slow disk caps the whole control plane - and it needs a quorum: three nodes tolerate one failure, five tolerate two. Large objects and high write rates hurt it. Managed control planes exist mostly to make this someone else's pager.</p>
+<h4>Controllers reconcile; they do not execute</h4>
+<p>Kubernetes is level-triggered. You declare <code>spec</code>; controllers compare it with <code>status</code> and take one step toward it, then repeat. The Deployment controller creates a ReplicaSet, the ReplicaSet controller creates Pods, the scheduler binds Pods to nodes, and the kubelet runs them. Nothing depends on a single event being delivered: if a watch notification is missed, the next reconcile fixes it. Idempotence is the design assumption, which is why applying the same manifest twice is safe.</p>
+<h4>The node path</h4>
+<p>On each node the kubelet watches for bound Pods, asks the CRI runtime (containerd or CRI-O) to pull and start containers, asks the CNI plugin for an IP and network policy, and asks CSI drivers to mount volumes. kube-proxy, or an eBPF replacement such as Cilium, programs service routing. A node's status is a report, not a command: marking a node unschedulable only stops new placements, it does not move existing Pods.</p>
+<h4>Scheduling: requests are the currency</h4>
+<p>The scheduler filters nodes that cannot fit the Pod's resource requests - plus affinity, taints and topology spread - then scores the survivors. Requests are reserved capacity and drive placement; limits are enforced at runtime and drive QoS class. A Pod with no requests is scheduled anywhere and can starve its neighbours; a Pod whose requests exceed every node stays Pending forever. CPU limits cause CFS throttling even on an idle node, so many teams set CPU requests but no CPU limits, while keeping memory requests equal to memory limits to avoid OOM surprises.</p>
+
+<div class="codeWrap"><pre><code>apiVersion: v1
+kind: Pod
+metadata:
+  name: api
+  labels: { app: api }
+spec:
+  containers:
+    - name: api
+      image: ghcr.io/acme/api:1.4.2
+      resources:
+        requests: { cpu: 250m, memory: 256Mi }
+        limits:   { memory: 512Mi }   # no CPU limit: avoids CFS throttling
+      readinessProbe:
+        httpGet: { path: /ready, port: 8080 }
+        periodSeconds: 5
+      livenessProbe:
+        httpGet: { path: /healthz, port: 8080 }
+        periodSeconds: 10</code></pre></div>
+
+<h3 id="ch18-workloads-autoscaling" data-toc>18.4 Workloads and Autoscaling</h3>
+<h4>Pick the workload object by lifecycle, not habit</h4>
+<p>A Deployment owns ReplicaSets and gives you rolling updates with <code>maxSurge</code> and <code>maxUnavailable</code>; it is right for stateless services. A StatefulSet gives stable network identity, ordered rollout and a PersistentVolumeClaim per replica; it is right for databases and anything that needs to know which replica it is. A DaemonSet places one Pod per eligible node - log shippers, CNI agents, node exporters. A Job runs to completion and a CronJob schedules it. A bare Pod has no controller to replace it and is almost never what you want outside of debugging.</p>
+<h4>HPA: the formula and the behaviour</h4>
+<p>The HorizontalPodAutoscaler computes <code>desired = ceil(current &times; currentMetric / targetMetric)</code>. Ten Pods at 80% CPU against a 50% target become sixteen. A 10% tolerance prevents constant tiny adjustments, and the behaviour block controls scale-up and scale-down rates: the default scale-down stabilization window is 300 seconds, which is often the difference between a calm cluster and a flapping one.</p>
+<p>CPU and memory come from metrics-server; request rate, concurrency or queue depth need custom or external metrics through the Prometheus adapter, KEDA, or a vendor metric pipeline. For I/O-bound services, CPU is a poor proxy for load: scale on in-flight requests or consumer lag instead. Memory-based HPA is usually a mistake in garbage-collected languages, because the sawtooth of the heap triggers scaling that has nothing to do with demand.</p>
+<h4>VPA, cluster autoscaling and node pools</h4>
+<p>HPA changes the number of Pods; the Cluster Autoscaler or Karpenter changes the number of nodes. They only work together: if HPA creates Pods that no node can fit, the autoscaler must see the pending Pods and provision capacity, and Karpenter chooses instance types from the Pod requests rather than from a pre-declared node group. VPA sets or recommends Pod resources; it conflicts with HPA on the same CPU or memory metric, so use it for recommendations, or for workloads that only autoscale on custom metrics.</p>
+<p>Provisioning a node takes tens of seconds to minutes, longer than an HPA scale-up. Overprovision with low-priority pause Pods and a priority class so that real workloads can preempt them instantly, and use topology spread constraints so scaling does not pile every replica into one zone.</p>
+<h4>Failure modes that show up in production</h4>
+<p>Look for HPA thrash (metrics lag plus a short window), Pending Pods (node pool exhausted or a too-specific instance type), PodDisruptionBudget deadlock during node drains, and fragmentation (plenty of total CPU, no node with a contiguous 4-CPU hole). Scale-to-zero saves money and pays for it in cold starts; keep a minimum replica count for anything with a latency SLO and let queue-driven workers go to zero.</p>
+
+<div class="codeWrap"><pre><code>apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }
+  minReplicas: 3
+  maxReplicas: 40
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }
+    - type: Pods
+      pods:
+        metric: { name: http_requests_per_second }
+        target: { type: AverageValue, averageValue: "50" }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - { type: Percent, value: 10, periodSeconds: 60 }</code></pre></div>
+
+<h3 id="ch18-serverless" data-toc>18.5 Serverless Trade-offs</h3>
+<h4>What serverless actually optimises</h4>
+<p>Serverless optimises for the absence of capacity decisions. There is no node to patch, no replica count to choose, no cluster to pay for while idle; the provider runs your function on demand, scales it per request, and bills per invocation and duration. What you give up is control over the runtime, the network path, concurrency, and often the ability to keep state between invocations. That is a good trade for spiky, low-volume or glue workloads and a bad one for steady, latency-sensitive, stateful services.</p>
+<h4>Cold starts and concurrency</h4>
+<p>A cold start is image pull, runtime init, your code's init, and any SDK or database connection setup. It is paid only on a new execution environment, but it is paid at the worst time: a traffic spike. Mitigations are provisioned concurrency, snapshot restore (SnapStart and its equivalents), smaller packages, lazy SDK clients, and keeping a warm pool. Edge runtimes based on V8 isolates start in milliseconds but impose their own restrictions on sockets, CPU time and dependencies.</p>
+<p>Concurrency limits are the real capacity plan. Each function has a reserved or unreserved concurrency budget, and exceeding it throttles rather than queues for synchronous calls. For event sources such as SQS, the mapping polls in batches and controls backpressure; for HTTP, the API gateway absorbs or rejects. Set reserved concurrency deliberately: it caps blast radius but also caps throughput.</p>
+<h4>The execution model is the constraint</h4>
+<p>Functions have a timeout, a memory setting that often determines CPU share, a small ephemeral disk, and no guarantee that the next invocation reuses the same environment. Background work started after the handler returns may be frozen or killed. Event sources are typically at-least-once, so handlers must be idempotent: key writes on a message id, use conditional writes or a deduplication table, and make retries safe by construction.</p>
+<p>State belongs outside the function: object storage for blobs, a database for records, a queue for work. The function is a stateless adapter between an event and those systems. That model scales beautifully and makes every state transition explicit, which is either a discipline or a tax depending on the problem.</p>
+<h4>Cost: where the break-even is</h4>
+<p>Serverless is cheap when utilisation would otherwise be low. At sustained high load, reserved containers or VMs are often several times cheaper per unit of work, because you stop paying the per-request premium and the provider's margin on every millisecond. But the comparison must include people: a managed function that removes a pager rotation can beat a nominally cheaper cluster. Model the crossing point with your own traffic, include egress and per-request charges, and revisit when traffic shape changes.</p>
+
+<div class="codeWrap"><pre><code>// handler.ts - idempotent SQS batch consumer
+import type { SQSEvent } from "aws-lambda";
+import { Pool } from "pg";
+
+type Order = { id: string; total: number };
+
+const pool = new Pool(); // reused across warm invocations
+
+async function processMessage(order: Order, messageId: string) {
+  await pool.query(
+    `INSERT INTO orders (id, total) VALUES ($1, $2)
+     ON CONFLICT (id) DO NOTHING`,
+    [order.id, order.total],
+  );
+}
+
+export async function handler(event: SQSEvent) {
+  const failures = [];
+  for (const record of event.Records) {
+    try {
+      await processMessage(JSON.parse(record.body), record.messageId);
+    } catch (err) {
+      failures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures: failures }; // retry only the failed messages
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># serverless.yml - concurrency is the real capacity knob
+functions:
+  orders:
+    handler: handler.handler
+    reservedConcurrency: 50        # caps blast radius and throttles upstream
+    timeout: 30
+    memorySize: 1024
+    events:
+      - sqs:
+          arn: arn:aws:sqs:eu-central-1:123456789012:orders
+          batchSize: 10
+          maximumBatchingWindow: 5
+          functionResponseType: ReportBatchItemFailures</code></pre></div>
+
+<h3 id="ch18-iac" data-toc>18.6 Infrastructure as Code</h3>
+<h4>Desired state, not a script</h4>
+<p>Infrastructure as code replaces a sequence of console clicks or imperative commands with a declarative document: this network, these roles, that database, these alarms. The tool builds a dependency graph, compares the declared state with what exists, and proposes a diff. Terraform and OpenTofu, Pulumi, CloudFormation with CDK, and Crossplane all implement that shape with different languages and different state models; Ansible is the odd one out, closer to idempotent configuration management than to resource provisioning.</p>
+<p>The value is not that it is code - it is that the change is reviewable, reproducible, and the same in every environment. A console change is invisible to the next person; a pull request is not.</p>
+<h4>State is a database</h4>
+<p>Terraform state maps resource addresses to real cloud identifiers, holds attribute values, and sometimes holds secrets in plain text. It must live in a remote backend with encryption, versioning and locking (S3 plus DynamoDB, or a native locking backend), never in git. Use one state per environment and per lifecycle layer: network, data, application. A single state for everything means every change has the blast radius of everything.</p>
+<p>State also drifts. Someone edits a security group in the console, an autoscaler changes a count, an import is missing. Treat drift detection as a scheduled job, and prefer <code>import</code> and <code>moved</code> blocks to surgery on the state file. Deleting a resource from configuration and applying will destroy it; <code>prevent_destroy</code> on data stores is cheap insurance.</p>
+<h4>Plan review and apply discipline</h4>
+<p>The plan is the artifact that matters. Generate it once in CI, inspect it, and apply exactly that saved plan - not a fresh plan that may see a different world. Never auto-approve in production. Authenticate CI with short-lived OIDC federation to the cloud rather than static keys stored in the pipeline, and require a human approval on the environment, not on the pull request alone.</p>
+<h4>Policy, tests and blast radius</h4>
+<p>Static checks (<code>terraform validate</code>, tflint, Checkov, OPA or Conftest policies) catch the mistakes that are cheaper to catch before an apply: public buckets, unencrypted volumes, missing tags, forbidden instance types. Module versions should be pinned and upgraded deliberately. For anything stateful, test in an ephemeral account or namespace, and split stacks so a failed apply cannot take the database with it.</p>
+
+<div class="codeWrap"><pre><code># main.tf - remote state with locking, plus a small stateful service
+terraform {
+  required_version = ">= 1.10"
+  backend "s3" {
+    bucket         = "acme-tfstate"
+    key            = "prod/orders/terraform.tfstate"
+    region         = "eu-central-1"
+    dynamodb_table = "acme-tfstate-locks"
+    encrypt        = true
+  }
+}
+
+resource "aws_db_instance" "orders" {
+  identifier             = "orders-prod"
+  engine                 = "postgres"
+  instance_class         = "db.r7g.large"
+  allocated_storage      = 100
+  storage_encrypted      = true
+  deletion_protection    = true
+  skip_final_snapshot    = false
+  backup_retention_period = 14
+}</code></pre></div>
+
+<div class="codeWrap"><pre><code># shell - CI plans, a human approves, CD applies that exact plan
+terraform init -input=false
+terraform plan -input=false -out=tfplan -detailed-exitcode
+# exit code 2 means "changes present", 0 means "no changes", 1 is an error
+terraform show -no-color tfplan | grep -E '^\s+[~+-]'
+terraform apply -input=false tfplan</code></pre></div>
+
+<h3 id="ch18-managed-self-hosted" data-toc>18.7 Managed versus Self-Hosted</h3>
+<h4>The TCO equation, honestly</h4>
+<p>A managed database, queue or Kubernetes control plane carries a visible per-unit markup. Self-hosting removes that markup and adds infrastructure, licences, patching, backups, HA design, monitoring, and a pager rotation. The honest comparison is total cost of ownership: infrastructure plus licences plus loaded labour plus downtime risk plus the opportunity cost of the engineers who could have built something else.</p>
+<p>The arithmetic often surprises people in both directions. At low scale, half an on-call engineer costs more than the managed premium; at high, steady scale, the premium can be several times the cost of running it yourself. Neither answer is universal - it depends on utilisation, team size, and how much of the work is genuinely differentiated.</p>
+<h4>Control, compliance and latency</h4>
+<p>Managed services restrict what you can change: extensions, kernel parameters, replication slots, log access, version timing, superuser. If your product depends on a specific Postgres extension or a tuned kernel, that restriction is a real cost. Compliance can cut both ways: a provider's certifications may satisfy an auditor more cheaply than your own evidence, while data residency or a requirement for hardware-level isolation may force self-hosting or a private deployment.</p>
+<p>Latency and data gravity matter too. Keeping compute next to the data is usually a bigger win than a marginally faster database. Managed services in the same region as your app are often the lower-latency choice simply because you did not have to design the replication.</p>
+<h4>Lock-in and exit cost</h4>
+<p>Lock-in is not binary. Managed Postgres, Kafka or Redis speak open protocols and are relatively portable; a proprietary serverless database with its own query language and IAM integration is not. The cost of leaving is the migration project plus the egress bill plus the features you used that have no equivalent. A pragmatic hedge is to keep the proprietary surface at the edges - an adapter in your code, an open format on disk - rather than to build an abstraction over everything before you need it.</p>
+<h4>A decision procedure</h4>
+<p>Write down the requirement (scale, latency, compliance, extension needs), estimate three-year TCO for both options including people, estimate the exit cost, then decide and record the review trigger: "revisit when monthly spend exceeds X or when we need extension Y". That last part matters more than the initial choice, because the correct answer changes with scale and nothing forces you to re-ask the question.</p>
+
+<div class="codeWrap"><pre><code># tco.py - monthly managed vs self-hosted, people included
+def managed(units: int) -> float:
+    return 700 + 2.10 * units          # platform fee + per-unit markup
+
+def self_hosted(units: int) -> float:
+    infra = 0.55 * units + 400         # compute and storage at cost
+    people = 0.5 * 13_000              # half an on-call engineer, loaded
+    return infra + people
+
+for units in (1_000, 5_000, 10_000, 25_000):
+    print(units,
+          f"managed ${managed(units):,.0f}",
+          f"self-hosted ${self_hosted(units):,.0f}")</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch19-case-studies" data-toc>19 &middot; Day 19: Real-World Case Studies</h2>
+<p class="topic-desc">Five architectures treated as decision records rather than trivia: what each company was forced to solve, which patterns are still transferable in 2026, and which details are era-specific and should not be copied.</p>
+
+<h3 id="ch19-netflix" data-toc>19.1 Netflix</h3>
+<h4>The CDN is the delivery architecture</h4>
+<p>Netflix streams enormous volumes of video, and almost none of it is served from a general-purpose cloud. Open Connect is Netflix's own content delivery network: caching appliances placed inside internet service providers and exchange points, filled from the control plane, with clients steered to a nearby cache. The architecture is a recognition that bytes are cheap to store and expensive to haul across the public internet, so you put them as close to the viewer as you can and keep only the catalogue and the decision logic centralized.</p>
+<p>The same split shows up in the HTTP semantics. Video segments are immutable and can be cached for a year; manifests and playback decisions are short-lived and must revalidate. Getting those cache headers wrong is the difference between a CDN that absorbs 95% of traffic and one that forwards most of it.</p>
+<h4>Control plane in the cloud, active-active regions</h4>
+<p>The control plane - signup, catalogue, recommendations, playback authorization, billing - runs in AWS across multiple regions in an active-active topology. Each region can serve all traffic, and the company has publicly practised evacuating an entire region during business hours (the Chaos Kong exercise). Active-active is much harder than active-passive because both sides must be correct for writes, not merely warm: conflict resolution, regional data replication, and idempotent workflows are mandatory.</p>
+<p>Stateless services make region evacuation feasible; stateful systems (Cassandra, EVCache, Kafka) carry the hard part. The lesson is not "use three regions" but "know which state prevents you from moving, and design its replication deliberately".</p>
+<h4>Microservices, resilience and chaos</h4>
+<p>Netflix was an early and loud proponent of fine-grained services, an API gateway (Zuul), and resilience patterns such as circuit breakers, bulkheads and fallbacks. Hystrix popularized the breaker; the ecosystem has since moved to Resilience4j and, increasingly, adaptive concurrency limits, because a fixed thread-pool threshold is a guess that ages badly. What persisted is the principle: a failing dependency must fail fast and locally, with a degraded response, rather than consuming all capacity.</p>
+<p>Chaos engineering is the other half. Injecting failures in production, first with Chaos Monkey and later with latency and region-level experiments, converts "we think this is resilient" into evidence. It works only when the blast radius is controlled and the team is prepared to fix what it finds.</p>
+<h4>What generalises - and what does not</h4>
+<p>Generalise: push immutable bytes to the edge, keep the control plane regional and designed for loss, make degradation explicit, and rehearse failure. Do not generalise the service count or the platform team's size. Netflix's scale funds a large platform organization; a twenty-person company that copies the topology but not the staffing gets the complexity without the resilience.</p>
+
+<div class="codeWrap"><pre><code># HTTP - immutable segments versus a revalidated manifest
+HTTP/1.1 200 OK
+Content-Type: video/mp4
+Cache-Control: public, max-age=31536000, immutable
+ETag: "9f2b7c"
+
+HTTP/1.1 200 OK
+Content-Type: application/dash+xml
+Cache-Control: private, max-age=0, must-revalidate
+ETag: "manifest-4471"</code></pre></div>
+
+<h3 id="ch19-uber" data-toc>19.2 Uber</h3>
+<h4>The marketplace is the system</h4>
+<p>Uber is not a CRUD app with a map. It is a real-time two-sided marketplace: drivers produce a stream of location updates, riders produce trip requests, and a dispatch system continuously matches supply to demand under latency constraints. ETAs depend on the road network, pricing depends on local supply and demand, and every trip is a state machine that must survive retries, cancellations and network loss. The interesting architecture is the loop, not the app.</p>
+<p>This shape pushes you toward event streams, in-memory state and geographic partitioning. A trip belongs to a city; a city can be served by its own shard; a shard failure is bounded to one market rather than the planet.</p>
+<h4>Geospatial indexing: S2, then H3</h4>
+<p>Uber started with S2, Google's hierarchical cell scheme, and later built and open-sourced H3, a hexagonal hierarchical index. The point of either is the same: turn a latitude and longitude into a cell id, then query neighbouring cells instead of scanning all drivers. Hexagons have uniform neighbour distance, which is why H3 is convenient for supply and demand aggregation; S2's quadtree has other advantages, such as exact containment and a well-known region algebra.</p>
+<p>A practical design keeps driver locations in memory (sharded by city), indexes them by cell, expands rings until enough candidates are found, and ranks by road-network ETA rather than straight-line distance. The durable trip record lives elsewhere. That hot-path/cold-path split is the reusable idea.</p>
+<h4>Storage: one size never fit</h4>
+<p>Uber's storage history is a catalogue of the problem changing shape. Schemaless, an append-only store on sharded MySQL, handled high write volume; Docstore handled document-shaped data; Cassandra absorbed large time-series-like workloads; a relational ledger held money, where correctness matters more than throughput; Kafka became the backbone between domains. None of these choices is universally right - each matched a workload's access pattern and consistency requirement.</p>
+<p>The organizational lesson is that service boundaries and data ownership move together. If two teams write the same table, neither owns its schema. Uber formalized this as a domain-oriented microservice architecture, but the useful part is the ownership rule, not the service count, which has been in the thousands and is a consequence of company size.</p>
+<h4>What generalises - and what does not</h4>
+<p>Generalise: shard by geography when the domain is geographic, keep the hot path in memory, separate the durable record from the serving index, and let an event log connect domains. Do not generalise the number of services or the bespoke data platforms. A smaller company can get most of the benefit with one Postgres, one Redis and one Kafka topic.</p>
+
+<div class="codeWrap"><pre><code># pip install h3
+import h3
+
+SF = (37.775, -122.418)
+cell = h3.latlng_to_cell(*SF, 9)      # resolution 9: ~0.1 km2 hexagons
+ring = h3.grid_disk(cell, 2)          # centre plus two rings of neighbours
+print(cell, len(ring))                # 19 cells: 1 + 6 + 12
+
+# drivers are indexed by cell in Redis; expansion continues until
+# enough candidates are found, then candidates are ranked by ETA</code></pre></div>
+
+<div class="codeWrap"><pre><code>-- PostGIS - find idle drivers within 2 km, ordered by distance
+SELECT id, ST_Distance(location, :rider) AS metres
+FROM drivers
+WHERE status = 'idle'
+  AND ST_DWithin(location, :rider, 2000)
+ORDER BY ST_Distance(location, :rider)
+LIMIT 20;</code></pre></div>
+
+<h3 id="ch19-whatsapp" data-toc>19.3 WhatsApp</h3>
+<h4>Connections, not requests</h4>
+<p>WhatsApp is built around long-lived connections rather than request/response. A phone keeps a socket open to a connection server; messages are pushed over that socket, and presence and delivery receipts ride the same channel. Each connection is cheap, but there are billions of them, so the connection tier is the central design problem. Servers are stateful - a given user's socket lives on one machine - and routing is a lookup from recipient to connection server.</p>
+<p>That is the opposite of the stateless web tier that most engineers reach for first. It works because the per-connection state is tiny and the routing layer is separate: the connection server does not need to know the whole graph, only how to hand a message to the router.</p>
+<h4>Why the BEAM fits messaging</h4>
+<p>Erlang and the BEAM give you millions of lightweight processes, preemptive scheduling, per-process garbage collection, supervision trees and hot code upgrades. A process per connection is the natural modelling: blocking reads do not block the VM, one crashing connection does not take down the node, and a supervisor can restart just that process. This is why WhatsApp famously ran very large numbers of connections per machine with a small team - the runtime's concurrency model matched the problem.</p>
+<p>The trade is expertise: the BEAM is not where most hiring pools are, and its ecosystem is narrower than the JVM's or Go's. Copying the architecture without the runtime expertise is a good way to get a system that is neither simple nor reliable.</p>
+<h4>Delivery semantics and storage minimalism</h4>
+<p>Messages are store-and-forward only while the recipient is offline. Once delivered and acknowledged, the server can drop them; the phone is the source of truth. Media is uploaded once, fetched on demand, and cached at the edge. This minimalism is a deliberate scalability choice: keeping every message forever turns a routing problem into a storage and compliance problem, and most chat products eventually discover that they do want history - which is a product decision with an architectural price.</p>
+<p>Multi-device sync complicates the clean story: companion devices need their own keys and their own copy of history, and the server becomes a relay for encrypted blobs rather than a plaintext archive.</p>
+<h4>Encryption, metadata and what generalises</h4>
+<p>WhatsApp uses Signal-style end-to-end encryption: identity keys, a double ratchet for forward secrecy, and sender keys for groups. The server cannot read message bodies, but it still sees who talks to whom, when, and how often. End-to-end encryption protects content, not metadata, and any honest threat model must say so.</p>
+<p>Generalise: match the concurrency model to the workload, keep per-connection state small, route rather than broadcast, and delete data you do not need. Do not generalise the language choice - the architectural idea (cheap processes plus supervision) is available on the JVM, in Go, and in Rust, with different costs.</p>
+
+<div class="codeWrap"><pre><code>%% conn.erl - one lightweight process per connection
+-module(conn).
+-export([start/1, push/2]).
+
+start(Socket) ->
+    spawn_link(fun() -> loop(Socket) end).
+
+push(Pid, Frame) ->
+    Pid ! {push, Frame}.
+
+loop(Socket) ->
+    receive
+        {push, Frame} ->
+            ok = gen_tcp:send(Socket, Frame),
+            loop(Socket);
+        {tcp, Socket, Frame} ->
+            %% routing is a registry lookup in the real system
+            logger:info("recv ~p bytes", [byte_size(Frame)]),
+            loop(Socket);
+        stop ->
+            ok
+    end.</code></pre></div>
+
+<h3 id="ch19-instagram" data-toc>19.4 Instagram</h3>
+<h4>The early stack and the first wall</h4>
+<p>Instagram started as a Django monolith on Postgres, with Redis for caching and queues, Celery for asynchronous work, and S3 plus a CDN for photos. That is the correct starting point: a monolith and one database will carry a product much further than most teams expect, and premature distribution buys operational cost before product-market fit. The first wall was not query complexity; it was write volume and connection pressure on a single primary.</p>
+<h4>Sharding Postgres by user</h4>
+<p>The classic next step was application-level sharding by user id: many logical shards mapped onto a smaller number of physical Postgres servers, with ids encoding the shard so that a lookup does not need a global directory. Cross-shard joins and transactions were pushed into the application or avoided by denormalization. Photos lived in object storage, not in the database; the database held metadata and social graph edges.</p>
+<p>This pattern remains one of the most reliable ways to scale a relational workload: choose a high-cardinality key that almost every query already carries, keep transactions within a shard, and accept that some global queries become background jobs. It is also an organizational commitment - resharding later is a project, so leave headroom and automate the mapping.</p>
+<h4>Feed generation: fan-out on write</h4>
+<p>A social feed can be computed on read (pull) or precomputed on write (push). Push makes reads a single lookup but makes a celebrity's post an enormous write amplification; pull makes writes trivial but reads expensive. The durable answer is hybrid: push to normal followers, pull celebrity posts at read time and merge. Instagram's early feed used Redis lists with a cap, which is exactly the shape of the problem - the feed is a bounded, ordered cache, not the source of truth.</p>
+<h4>What generalises, with caveats</h4>
+<p>Generalise: start with a monolith, shard on a key you control, keep media out of the database, precompute reads, cap the precomputed structures, and plan the celebrity exception. Do not treat the published numbers as current: after the 2012 acquisition the stack moved onto Meta's infrastructure (graph stores, memcache tiers, custom photo storage), and the 2012 architecture is a historical snapshot, not a 2026 recommendation. Case studies age; the constraints that produced them are what you study.</p>
+
+<div class="codeWrap"><pre><code># fanout.py - push feed entries to followers, capped at 1000
+import time
+from redis import Redis
+
+r = Redis(decode_responses=True)
+
+def fan_out(post_id: str, author_id: str, followers: list[str]) -> None:
+    entry = f"{post_id}:{author_id}"
+    pipe = r.pipeline(transaction=False)  # per-key atomicity is enough here
+    for uid in followers:
+        key = f"feed:{uid}"
+        pipe.zadd(key, {entry: time.time()})
+        pipe.zremrangebyrank(key, 0, -1001)  # keep the newest 1000
+    pipe.execute()</code></pre></div>
+
+<h3 id="ch19-google-search" data-toc>19.5 Google Search</h3>
+<h4>Crawl, index and serve are three systems</h4>
+<p>Search decomposes into a crawler that fetches the web politely, an indexer that parses documents and builds data structures, and a serving system that answers queries in milliseconds. They have completely different resource profiles and failure modes. The crawler is bandwidth- and frontier-bound, the indexer is batch and storage-bound, and serving is latency- and tail-bound. Treating them as one system is a common design mistake.</p>
+<p>The indexer's core output is an inverted index: for each term, a posting list of document ids, positions and payloads. A document store holds the text for snippets, and a link graph feeds authority signals. Index builds are batch jobs that produce immutable segments; serving swaps segments in, which is why search systems can be updated without stopping.</p>
+<h4>The serving path and the tail</h4>
+<p>A query is parsed and understood, then sent to many index shards. Each shard returns its top candidates, and a merger combines and ranks them. With hundreds of shards, the request's latency is the maximum of the shards', not the average - so a 1% slow-shard rate becomes a majority of slow queries. This is the central lesson of the "tail at scale" work: hedged requests, micro-partitioning, prioritized queues and canary requests exist to stop the tail from becoming the distribution.</p>
+<p>Replication helps only if the slow replica can be bypassed. A hedge - send a second request after a delay and take the first answer - costs capacity but cuts tail latency dramatically when the delay is tuned to the p95. It is a trade, not a free win.</p>
+<h4>PageRank and ranking signals</h4>
+<p>PageRank modelled the web as a graph and assigned authority from the link structure, computed offline with iterative matrix methods. It was an important early signal, not the algorithm: modern ranking uses hundreds of signals and learned models, and retrieval itself has moved toward dense representations alongside lexical indexes. The transferable idea is the separation of offline graph computation from online scoring, and the humility that any single signal is eventually gamed or superseded.</p>
+<h4>What generalises</h4>
+<p>Separate the write path (crawl, index) from the read path (serve), precompute what you can, replicate to survive failure, and engineer for the tail rather than the mean. The infrastructure lineage - Borg, Bigtable, Colossus, MapReduce - is also a lesson in building general primitives once a workload is understood, rather than a bespoke system per product.</p>
+
+<div class="codeWrap"><pre><code># tail.py - why p99 at one shard becomes p50 at the request
+P_SLOW = 0.01
+for shards in (1, 10, 100, 200):
+    p_any_slow = 1 - (1 - P_SLOW) ** shards
+    print(f"{shards:>3} shards -> {p_any_slow:.0%} of queries hit a slow shard")</code></pre></div>
+
+<h3 id="ch19-what-generalises" data-toc>19.6 What Generalises</h3>
+<h4>Recurring patterns across the five</h4>
+<p>Five very different companies keep making the same moves. Push immutable bytes to the edge (Netflix, Instagram). Partition by a key the domain already has - user, city, document (Instagram, Uber, Google). Keep a hot serving structure in memory or in a precomputed read model, and a durable log or database behind it (Uber, Instagram, WhatsApp). Separate the write path from the read path (Google, Netflix). Design for degradation and rehearse failure (Netflix). And keep the number of components smaller than the number of people who must understand them (WhatsApp).</p>
+
+<h4>What does not transfer</h4>
+<p>Service counts, language choices, vendor selections, and hardware from a decade ago do not transfer. Neither does the team size: a design that requires a platform organization is not a design a small team can adopt. There is also survivorship bias - you are reading the winners. Companies that copied microservices or sharded prematurely and died are not publishing architecture blogs. Treat every case study as evidence about constraints, not as a recipe.</p>
+<h4>A method for reading a case study</h4>
+<p>For each one, write four lines: the constraint (latency, write volume, cost, team size, regulation), the decision, the evidence that it worked, and the counterfactual - what would break under a different constraint. Then extract one invariant you can test in your own design. If you cannot state the counterfactual, you have memorized trivia rather than learned an architecture.</p>
+<h4>From case study to your design</h4>
+<p>Use the stories as hypothesis generators, not as templates. "Shard by city" is a hypothesis that must be checked against your query patterns; "one process per connection" is a hypothesis that must be checked against your runtime and team. The final section of this guide turns these into interview practice, where the same skill is tested: derive a design from requirements rather than recall one from a blog post.</p>
+
+<div class="codeWrap"><pre><code># case-study.yaml - extract decisions, not trivia
+case: uber
+constraint: [geospatial, real-time, two-sided-marketplace]
+decisions:
+  - shard_by: city
+  - hot_path: in-memory driver index
+  - durable_path: kafka + cassandra + relational ledger
+  - index: h3
+counterfactual: "what breaks if the driver index is a SQL query?"
+transferable: [geographic sharding, hot/cold split, domain ownership]
+not_transferable: [service count, bespoke storage platforms]</code></pre></div>
+</section>
+
+<section class="chapter">
+<h2 id="ch20-interview" data-toc>20 &middot; Day 20: The System Design Interview</h2>
+<p class="topic-desc">The interview as a structured design exercise: how the hour is shaped, what is actually being evaluated, how to clarify and estimate under pressure, and how to practise so that feedback changes the next attempt.</p>
+
+<h3 id="ch20-interview-shape" data-toc>20.1 The Shape of the Interview</h3>
+<h4>The phases and a time budget</h4>
+<p>A typical system design interview runs 45 to 60 minutes and moves through four phases: clarify requirements, estimate scale, sketch the high-level design, then go deep on one or two components. A 45-minute round might spend 7 minutes on requirements, 5 on estimation, 7 on API and data model, 12 on the high-level design, 10 on a deep dive and 4 on wrap-up. The exact split matters less than the discipline of not spending 25 minutes on boxes before anyone has agreed on what is being built.</p>
+<p>The interviewer may steer you out of order - "assume the requirements, design the feed" - and that is fine. Follow the thread, but keep a mental budget so you do not leave the data model or failure modes untouched.</p>
+<h4>What is actually being scored</h4>
+<p>Interviewers score problem navigation, communication, technical depth, trade-off reasoning and ownership. They are not scoring whether you produce a perfect diagram. Strong signals include asking before assuming, quantifying a claim, naming what breaks first, and saying "I would not build this yet" with a reason. Weak signals are buzzwords without consequences, silent arithmetic, and a design that never changes after new information.</p>
+<h4>Level calibration</h4>
+<p>A mid-level candidate should ask good questions and produce a coherent, working design with sensible components. A senior candidate should own the data model, the numbers, failure modes and the trade-offs, and should know which parts are hard. A staff candidate should handle ambiguity, migration from an existing system, cost, organizational boundaries and multi-quarter sequencing - and should be able to explain what they deliberately chose not to build.</p>
+<h4>The one-page skeleton</h4>
+<p>Keep a single page in front of you with five boxes: requirements, scale, API and data, high-level design, risks. Fill them in order and leave margin around the design for deep dives. Writing as you go gives the interviewer something to follow and gives you a place to return when a tangent ends.</p>
+
+<div class="codeWrap"><pre><code># timebox.py - a 45-minute plan that leaves room for the deep dive
+budget_min = 45
+phases = [
+    ("clarify", 7),
+    ("estimate", 5),
+    ("API + data model", 7),
+    ("high-level design", 12),
+    ("deep dive", 10),
+    ("wrap-up", 4),
+]
+assert sum(minutes for _, minutes in phases) == budget_min
+for name, minutes in phases:
+    print(name.ljust(18), f"{minutes:>2} min")</code></pre></div>
+
+<h3 id="ch20-requirements" data-toc>20.2 Clarifying Requirements</h3>
+<h4>Functional: actors and verbs</h4>
+<p>State the actors and the core verbs before naming any component. "A user shortens a URL; anyone with the short link is redirected; the owner can see click counts" is a design brief. "A URL shortener" is a topic. Ask what is in scope now and what is explicitly later: custom aliases, expiry, analytics, abuse detection, multi-tenancy. Write the list down and read it back.</p>
+<h4>Non-functional: the numbers that change the design</h4>
+<p>The non-functional requirements decide the architecture. Daily active users and the read/write ratio determine whether you need a cache, a queue, or neither. Payload size and media decide whether you need object storage and a CDN. Retention decides whether your storage estimate is gigabytes or petabytes. Consistency needs decide whether a single primary is enough. Latency and availability targets decide how many regions and replicas you can justify.</p>
+<p>Ask for the SLO in user terms: "feed loads in 300 ms at p99" or "redirects in 50 ms". Ask about durability: is losing a click acceptable, is losing a payment acceptable? The answer is almost never the same for both.</p>
+<h4>Questions worth asking</h4>
+<p>The highest-value questions are the ones whose answers change a box or a line: Is it read-heavy or write-heavy? Do we need strong consistency or is staleness of a minute fine? Are there images or video? Is search required? Is it global or one region? How long is data retained? What is the budget or the team size? Five to eight of these, not twenty, and stop when the interviewer says "you decide" - then decide out loud and state the assumption.</p>
+<h4>Confirm scope out loud</h4>
+<p>Summarize: "So: 10 million DAU, read-heavy, eventual consistency on the feed is fine, no media, five-year retention, one region to start. Out of scope: ads and moderation." That sentence prevents the most common failure - solving a different problem beautifully - and gives the interviewer an easy chance to correct you early, when correction is cheap.</p>
+
+<div class="codeWrap"><pre><code># requirements.yaml - write this in the first five minutes
+functional:
+  must: [post a link, follow a user, read a feed]
+  later: [comments, full-text search]
+out_of_scope: [ads, moderation-ml]
+scale:
+  dau: 10_000_000
+  reads_per_user_day: 40
+  writes_per_user_day: 2
+  read_write_ratio: 20
+  retention_years: 5
+slo:
+  availability: 99.95
+  p99_read_ms: 200
+consistency: read-your-writes; feed may be stale by 60s</code></pre></div>
+
+<h3 id="ch20-estimation" data-toc>20.3 Estimation under Pressure</h3>
+<h4>The numbers worth memorising</h4>
+<p>You need very few constants: a day is 86,400 seconds, so one million requests per day is about 12 per second; peak traffic is typically two to five times the average; 1 KB times one million is 1 GB, and 1 MB times one million is 1 TB. Latency orders of magnitude: memory access around 100 ns, SSD random read around 100 microseconds, same-datacentre round trip around half a millisecond, cross-continent round trip tens to low hundreds of milliseconds. One gigabit per second is 125 MB/s. Availability nines: 99.9% is about 8.8 hours a year, 99.95% about 4.4 hours, 99.99% about 53 minutes.</p>
+<h4>A worked estimate end to end</h4>
+<p>Take a URL shortener with 100 million new links per day and ten reads per write. Writes average about 1,160 per second and peak near 4,600 at a factor of four. Reads average 11,600 and peak near 46,000. At 500 bytes per row, five years of links is roughly 91 TB. If 90% of reads hit a cache, the database sees about 4,600 read operations per second at peak - a comfortable single-primary workload with a replica, but not a trivial one. The redirect response is small, so bandwidth is not the bottleneck; random reads and index size are.</p>
+<h4>Sanity checks</h4>
+<p>Check by a second route: 10 million daily users times 10 links each is 100 million writes, which agrees. Cancel units explicitly. Compare with known systems: a tuned Postgres does thousands of simple indexed reads per second, Redis does hundreds of thousands, one Kafka partition does hundreds of thousands of small messages per second. If your estimate says you need a thousand servers for a workload that a laptop could serve, you made an arithmetic error - find it before the interviewer does.</p>
+<h4>Communicating uncertainty</h4>
+<p>Round aggressively, label every assumption, give a range rather than a false-precision number, and move on. "About 5k writes per second at peak, assuming a 4x peak factor" is more useful than a silent long division. If you are unsure, say which assumption you would verify first and how it changes the design.</p>
+
+<div class="codeWrap"><pre><code># estimate.py - URL shortener, every unit explicit
+NEW_LINKS_PER_DAY = 100_000_000
+READS_PER_WRITE = 10
+PEAK_FACTOR = 4
+ROW_BYTES = 500
+YEARS = 5
+
+seconds = 86_400
+write_rps = NEW_LINKS_PER_DAY / seconds
+read_rps = write_rps * READS_PER_WRITE
+print(f"writes {write_rps:,.0f} rps avg, {write_rps * PEAK_FACTOR:,.0f} peak")
+print(f"reads  {read_rps:,.0f} rps avg, {read_rps * PEAK_FACTOR:,.0f} peak")
+storage_tb = NEW_LINKS_PER_DAY * 365 * YEARS * ROW_BYTES / 1e12
+print(f"storage {storage_tb:,.0f} TB over {YEARS} years")</code></pre></div>
+
+<h3 id="ch20-api-data-model" data-toc>20.4 API and Data Model</h3>
+<h4>Resource design and verbs</h4>
+<p>Model nouns as resources, plural, and use HTTP verbs for their meaning: <code>POST /v1/links</code> creates, <code>GET /v1/links/{id}</code> reads, <code>DELETE</code> removes. Return the right status codes (201 with a Location header, 409 for a conflict, 429 with Retry-After) and a consistent error body. Put auth in one place and say what a token represents. A redirect endpoint is a special case: it is a 302 or 301 with a Location header, and the cache semantics of that choice matter more than the JSON API around it.</p>
+<h4>Idempotency and retries</h4>
+<p>Clients retry, and networks duplicate. A POST without protection creates two links. The standard fix is an <code>Idempotency-Key</code> header: store the key, a hash of the request, and the response; on a repeat, return the stored response, and reject a reused key with a different body. PUT and DELETE are idempotent by definition; conditional requests with ETag and If-Match protect updates against lost writes.</p>
+<h4>Schema: keys, indexes and access patterns</h4>
+<p>Start from the queries, not from an entity diagram. The redirect path is a unique lookup on the short code, so that column needs a unique index. The owner's dashboard is a range scan by owner ordered by time, so it needs a composite index in that order. A table with five indexes pays for them on every write; add the ones the access patterns justify. Decide the key's cardinality and hot-spot behaviour before you pick a database.</p>
+<h4>Pagination and evolution</h4>
+<p>Offset pagination is wrong for large, changing sets: it gets slower with depth and skips or repeats rows when data changes. Use keyset pagination on a stable tuple - <code>(created_at, id)</code> - with an opaque cursor and a limit. Version the API from day one, keep additive changes backward compatible, and plan for schema migrations that do not lock the table: add nullable columns, backfill in batches, then enforce.</p>
+
+<div class="codeWrap"><pre><code>POST /v1/links HTTP/1.1
+Host: api.example.com
+Authorization: Bearer $TOKEN
+Content-Type: application/json
+Idempotency-Key: 0f8c2e1a-4b7d-4f0e-9a51-2c3d4e5f6a7b
+
+{"url": "https://example.com/a/very/long/path", "expires_at": "2027-01-01T00:00:00Z"}
+
+HTTP/1.1 201 Created
+Location: /v1/links/9f2b7c
+Content-Type: application/json
+
+{"code": "9f2b7c", "short_url": "https://sho.rt/9f2b7c"}</code></pre></div>
+
+<div class="codeWrap"><pre><code>CREATE TABLE links (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  code       text NOT NULL UNIQUE,
+  target_url text NOT NULL,
+  owner_id   bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz
+);
+CREATE INDEX links_owner_created ON links (owner_id, created_at DESC);
+
+CREATE TABLE idempotency_keys (
+  key          text PRIMARY KEY,
+  request_hash bytea NOT NULL,
+  response     jsonb NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- the redirect path is one unique-index lookup
+EXPLAIN ANALYZE SELECT target_url FROM links WHERE code = '9f2b7c';</code></pre></div>
+
+<h3 id="ch20-high-level-design" data-toc>20.5 High-Level Design</h3>
+<h4>Read path first</h4>
+<p>Draw the path a read takes before you draw anything else: client, edge cache, load balancer, service, cache, database. For each hop, say what it does and what happens when it is slow or down. The read path usually dominates traffic and therefore cost and latency, so it deserves the first diagram. Mark synchronous calls with solid arrows and asynchronous hops with dashed ones. If a component is not on either path, question why it is in the diagram; if a hop has no failure story, you have found your next deep dive.</p>
+<h4>Write path and asynchronous work</h4>
+<p>Then the write path: client, API, validation, durable write, and any derived work. Anything that can happen later belongs behind a queue or an outbox: fan-out, thumbnails, emails, analytics. The outbox pattern - write the business row and the event in one transaction, then publish from the outbox - is the standard way to avoid dual-write inconsistency. Say where you need a transaction and where you can tolerate at-least-once delivery.</p>
+<h4>Source of truth and ownership</h4>
+<p>For every piece of data, name one owner and one source of truth. Caches, search indexes, feeds and read models are derived stores; they must be rebuildable. If two services write the same datum you have no owner, and no schema. Draw the ownership on the diagram, not just in prose.</p>
+<h4>Diagram hygiene</h4>
+<p>Keep six to ten boxes. Label arrows with the protocol and the direction. Distinguish clients, services, stores and async workers by shape, not by colour alone. Show the trust boundaries - where traffic enters, where auth happens. Do not draw vendor icons you cannot explain; a rectangle labelled "queue" is more honest than a logo. Legibility beats completeness: an interviewer who can trace one request end to end has understood more than one staring at twenty unlabelled boxes.</p>
+
+<div class="codeWrap"><pre><code># compose.yaml - the design, executable
+services:
+  edge:
+    image: nginx:stable
+    ports: ["443:443"]
+  api:
+    image: ghcr.io/acme/links-api:1.4.2
+    environment: [DATABASE_URL, REDIS_URL]
+    deploy: { replicas: 3 }
+  worker:
+    image: ghcr.io/acme/links-worker:1.4.2
+    environment: [KAFKA_BROKERS]
+  db:
+    image: postgres:18
+  cache:
+    image: redis:8
+  queue:
+    image: apache/kafka:4.0</code></pre></div>
+
+<h3 id="ch20-deep-dives" data-toc>20.6 Deep Dives</h3>
+<h4>Choose the bottleneck the design exposes</h4>
+<p>Pick the component that breaks first at ten times the traffic, or the one you understand best, or the one the interviewer hinted at. One deep dive done well beats three done superficially. Say why you chose it: "the read path is 20:1 and the hot key is the risk, so I will go into cache stampede and sharding." If two candidates are equally plausible, say which one you are choosing and what evidence would change your mind; that is what senior judgment sounds like.</p>
+<h4>Structure: hypothesis, numbers, failure modes, mitigation</h4>
+<p>A deep dive is a small design review. State the hypothesis ("p99 is dominated by cache misses on the hottest 1% of keys"), ground it in numbers, enumerate failure modes (stampede, hot key, cache outage, inconsistent invalidation), then propose mitigations with their costs. Finish with what you would measure - hit rate, p99, database QPS - so the decision is falsifiable.</p>
+<h4>Go one level deeper than asked</h4>
+<p>When you say "add a cache", be ready for "what happens when it misses?" The next layer is single-flight (one loader per key), TTL jitter (avoid synchronized expiry), negative caching (protect against nonexistent keys), and a circuit breaker when the cache is down. When you say "shard the database", be ready for the shard key, resharding, cross-shard queries and hot partitions. Depth is showing the second- and third-order consequences.</p>
+<h4>Common topics and how to prepare</h4>
+<p>Recurring deep dives: scaling reads, hot keys, fan-out, consistency and idempotency, rate limiting, retries and backoff, multi-region, schema evolution. For each, know one concrete mechanism, one failure mode and one number. That is enough to go from diagram to engineering. Prepare a two-minute version of each: mechanism, failure mode, number. If you cannot produce a number, say which measurement you would take rather than inventing one.</p>
+
+<div class="codeWrap"><pre><code># singleflight.py - one miss per key, not one per request
+import threading
+
+_guard = threading.Lock()
+_locks: dict[str, threading.Lock] = {}
+_cache: dict[str, str] = {}
+
+def get(key: str, load) -> str:
+    if (value := _cache.get(key)) is not None:
+        return value
+    with _guard:
+        lock = _locks.setdefault(key, threading.Lock())
+    with lock:
+        if key not in _cache:      # re-check: another thread may have filled it
+            _cache[key] = load(key)
+        return _cache[key]</code></pre></div>
+
+<h3 id="ch20-red-flags" data-toc>20.7 Red Flags and the Rubric</h3>
+<h4>Structural red flags</h4>
+<p>Starting with boxes before requirements. No data model. No numbers anywhere. Never revisiting a decision when new information arrives. Spending the hour on a component nobody asked about. Running out of time without a coherent end-to-end path. Ignoring an interviewer's hint for the third time. Another structural smell is a design that is all request path and no operations: no deployment, no monitoring, no migration, no cost. You do not need all of it in an interview, but naming what you would operate shows ownership.</p>
+<h4>Technical red flags</h4>
+<p>A cache with no invalidation story. A queue with no idempotency. Replication with no failover. Sharding with no shard-key discussion. A single point of failure left unlabelled. Consistency hand-waved as "eventual". Unbounded fan-out. A design that only works at the average and has no answer for the tail. Finally, watch for a component that exists only because it is fashionable - a Kafka topic with one producer and one consumer, a service mesh with nothing to mesh. Every box should earn its operational cost.</p>
+<h4>Communication red flags</h4>
+<p>Jargon without consequences. Silent thinking for minutes. Defensiveness when challenged. Over-engineering a MVP. Arguing instead of exploring. No summary at the end. The interviewer should be able to repeat your design back to you - if they cannot, it was not communicated, only thought. Signposting is cheap and disproportionately valuable: say what you are doing, why, and what you will do next. When challenged, treat the challenge as new information rather than as an attack; the interviewer is testing whether you update.</p>
+<h4>Self-grading rubric</h4>
+<p>Score each mock on the dimensions below, with anchors. The point is not the number but the lowest row: that is the next thing to practise. A 70 with requirements at 10 and deep dives at 15 is a different plan from a 70 with the reverse.</p>
+
+<div class="codeWrap"><pre><code># rubric.yaml - score yourself after every mock
+dimensions:
+  requirements: { weight: 15, anchors: "asks read/write ratio, retention, SLO" }
+  estimation:   { weight: 15, anchors: "rounds, shows units, sanity-checks" }
+  api_data:     { weight: 20, anchors: "resources, idempotency, indexes" }
+  hld:          { weight: 20, anchors: "read path first, names the source of truth" }
+  deep_dive:    { weight: 20, anchors: "one bottleneck, numbers, failure modes" }
+  communication:{ weight: 10, anchors: "signposts, checks assumptions" }
+pass: 70</code></pre></div>
+
+<h3 id="ch20-practice-plan" data-toc>20.8 Practice Plan</h3>
+<h4>A four-week loop</h4>
+<p>Week one: fundamentals and two problems, slowly, with notes. Week two: two new problems and one redesign of an old one. Week three: timed mocks, two per week, with feedback. Week four: one mock, then revisit every mistake in your notebook. The redesign is the highest-value rep: you already know the problem, so you can see whether your new understanding changes the design.</p>
+<h4>Problem archetypes and ordering</h4>
+<p>Cover the archetypes rather than a list of company questions: a storage-heavy service (URL shortener, file sync), a feed (social timeline), a real-time system (chat), an infrastructure component (rate limiter, job scheduler), a marketplace (ride hailing), search, and payments. The first three teach the core moves; the last four expose different bottlenecks. Do a familiar one under time pressure before you attempt an unfamiliar one.</p>
+<h4>Mock protocol</h4>
+<p>Run 45 minutes with a real person, a timer, a whiteboard (or a shared document) and no pauses. Record it if you can. The interviewer should stay in character and give hints only when a real interviewer would. Then spend 15 minutes on feedback: what was unclear, what was missing, where did you hand-wave. A mock without feedback is just a rehearsal of your habits.</p>
+<h4>Feedback into a design notebook</h4>
+<p>Keep one page per problem: requirements, estimate, diagram, the bottleneck you chose, what you missed, and one pattern to reuse. Revisit after a week and after a month - spaced repetition works for designs as well as facts. By the end you should have a small set of patterns you can adapt, not a memorized answer for each question.</p>
+
+<div class="codeWrap"><pre><code># plan.py - four weeks, six archetypes, spaced repetition
+archetypes = ["url-shortener", "feed", "chat", "rate-limiter", "search", "payments"]
+weeks = [
+    {"new": 2, "redesign": 0},
+    {"new": 2, "redesign": 1},
+    {"new": 1, "redesign": 2},
+    {"new": 1, "redesign": 3},
+]
+for week, plan in enumerate(weeks, start=1):
+    print(f"week {week}: {plan['new']} new, {plan['redesign']} redesign")
+print("archetypes:", ", ".join(archetypes))</code></pre></div>
+</section>
+
