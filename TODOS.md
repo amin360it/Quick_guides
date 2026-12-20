@@ -12,6 +12,12 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-20 - Library-wide SEO and AI-crawler pass (completed 2026-12-20)**
+  - [x] Ran the existing full-library auditors: `seo-audit.js` 162 pages, **0 problems**; `ldcheck.js` **0 JSON-LD problems**; `seocover.js` sitemap 162/162, robots references the sitemap.
+  - [x] Added `llms.txt` (160 guides, 162 links, 30.6 KB) generated from the catalog by `build/tmp/make-llms.js`, so the AI-crawler map cannot drift from the site.
+  - [x] `robots.txt`: explicit `Allow: /` groups for GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-User, PerplexityBot, Google-Extended, Applebot-Extended and CCBot, plus an `llms.txt` pointer.
+  - [x] `AGENTS.md` SEO notes refreshed (`llms.txt`, 162 sitemap URLs); off-page note now states the AI-crawler limit explicitly.
+
 - [x] **2026-12-20 - System Design Mastery guide from the 21-day curriculum PDF (completed 2026-12-20)**
   - [x] Outlined the source into 25 chapters (21 days + orientation + 3 appendices), 177 nested `h3` topics and 266 code samples.
   - [x] Authored nine fragments in `build/newguides/ssd-0*.html`, assembled by `build/tmp/ssd-assemble.js` (asserts chapter order, id uniqueness, h4 coverage and codeWrap balance).
