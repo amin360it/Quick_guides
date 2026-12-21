@@ -12,6 +12,12 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-21 - On-page SEO completed and scored (completed 2026-12-21)**
+  - [x] `search.html` / `favorites.html`: `noindex, follow` — they are app pages excluded from the sitemap and were indexable thin content.
+  - [x] 70 guides: empty `TechArticle.hasPart` rebuilt from their own `h2` chapters (996 entries) by `build/tmp/fix-haspart.js`, guarded on graph shape, existing entries and byte growth.
+  - [x] `build/tmp/seo-score.js`: explicit weighted scorecard (crawl/index, head, social, structure, structured data, performance, AI readiness) over 162 content pages.
+  - [x] Score: **100.0/100 (A+), 162/162 pages at 100**; `ldcheck` 0 problems; `seo-audit` 0 problems; `run-all-guides` 160/160.
+
 - [x] **2026-12-20 - Library-wide SEO and AI-crawler pass (completed 2026-12-20)**
   - [x] Ran the existing full-library auditors: `seo-audit.js` 162 pages, **0 problems**; `ldcheck.js` **0 JSON-LD problems**; `seocover.js` sitemap 162/162, robots references the sitemap.
   - [x] Added `llms.txt` (160 guides, 162 links, 30.6 KB) generated from the catalog by `build/tmp/make-llms.js`, so the AI-crawler map cannot drift from the site.
