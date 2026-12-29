@@ -414,6 +414,14 @@
     - [x] `verify-wiring.js`: every guide on all five required surfaces; five Rust guides individually OK
     - [x] `audit-a11y.js`, `audit-chtoc.js`, `audit-quotes.js`, `audit-index.js`, `audit-index2.js`, `check-agents.js`, `check-agents-integrity.js`, `check-modes4.js`, `contrast.js`, `check-css3.js` (only the four wordmark exemptions) all clean
 
+## 🟡 ONGOING
+
+- [ ] **2026-12-29 - Game Development category: 14 expert guides (owner: this agent)**
+  - Source: `C:\Users\user\repo\Quick_Guides\global server system design for gaming.mhtml` (decoded to 33.5 KB text; global gaming server architecture, Free Fire-scale capacity, failure/uptime, teams and staged rollout).
+  - Target: 14 guides at 20 chapters / 120 topics / 200 code samples each, covering game development overview, engines/tools, 2D, 3D, single-player, multiplayer, COD Online, GTA Online, Free Fire Online, offline games, game servers, game data, game security/anti-cheat and game studio.
+  - Wiring: `index.html` tile/chip/cards, `assets/shell.js` catalog + icons, `topics.html`, `searchindex.json`, `sitemap.xml`, `llms.txt`, `AGENTS.md`, `TODOS.md`.
+  - Gates: fragment validation, `check-guide.js`, `run-all-guides.js`, link/band/ch-toc/code-esc/SEO/mode audits and `seo-score.js` at 100/100.
+
 ## 🔴 PENDING
 
 _All recorded tasks are closed._
