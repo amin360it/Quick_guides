@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 module.exports = [
   {
@@ -310,10 +310,10 @@ func CanTransition(from, to State) bool { return allowed[from][to] }`],
         code: [
           ['bash', `#!/usr/bin/env bash
 set -euo pipefail
-ccu=${1:-1000000}
-players=${2:-100}
-spare=${3:-30}
-matches_per_host=${4:-10}
+ccu=\${1:-1000000}
+players=\${2:-100}
+spare=\${3:-30}
+matches_per_host=\${4:-10}
 active=$(( (ccu + players - 1) / players ))
 total=$(( active * (100 + spare) / 100 ))
 hosts=$(( (total + matches_per_host - 1) / matches_per_host ))

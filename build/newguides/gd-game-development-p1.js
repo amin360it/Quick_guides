@@ -321,7 +321,7 @@ contracts:
 # Create a numbered ADR skeleton and link it into the index.
 set -euo pipefail
 
-TITLE="${1:-Adopt fixed 30 Hz server simulation tick}"
+TITLE="\${1:-Adopt fixed 30 Hz server simulation tick}"
 SLUG=$(echo "$TITLE" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')
 DIR="docs/adr"
 mkdir -p "$DIR"

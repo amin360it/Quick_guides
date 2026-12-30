@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 module.exports = [
   {
     id: 'gd14-c2',
@@ -119,7 +119,7 @@ print(evaluate(
           ['Slice scope and "production quality"',
            'The slice should include one map/level, one core loop, one enemy/mode, shipping-quality UI, networked play, telemetry, and a real build pipeline. "Greybox but fun" is a prototype; a vertical slice proves the team can ship at the bar you intend to keep. For a multiplayer shooter that means one mode, 100 players per match, authoritative server, matchmaking, reconnect, and a store purchase flow in sandbox.'],
           ['End-to-end pipeline proof',
-           'The slice must pass through the same path a release will: source control, content build, automated tests, staged deploy, canary, metrics dashboard, crash reporting. If the slice is built with hand-copied files and ad-hoc servers, it proved the game idea but not the studio's ability to operate it. The first slice is where you discover that your 2 GB texture import breaks CI on Windows agents.'],
+           'The slice must pass through the same path a release will: source control, content build, automated tests, staged deploy, canary, metrics dashboard, crash reporting. If the slice is built with hand-copied files and ad-hoc servers, it proved the game idea but not the studio\'s ability to operate it. The first slice is where you discover that your 2 GB texture import breaks CI on Windows agents.'],
           ['Slice acceptance review',
            'Review the slice against pillars, performance budgets, and operational readiness. Capture a baseline: frame time, server tick cost, memory, build size, build time, crash rate. These baselines become regression thresholds for production. A slice that looks great but takes 90 minutes to build and crashes 2% of sessions is not a green light; it is a backlog of production risks with numbers attached.']
         ],
@@ -335,7 +335,7 @@ if __name__ == "__main__":
           ['bash', `#!/usr/bin/env bash
 # loadtest/alpha-soak.sh - 10k concurrent synthetic players
 set -euo pipefail
-REGION=${1:?region}
+REGION=\${1:?region}
 PLAYERS=10000
 DURATION_MIN=30
 
@@ -343,13 +343,13 @@ DURATION_MIN=30
   --region "$REGION" \
   --players "$PLAYERS" \
   --mode tdm_8v8 \
-  --duration "${DURATION_MIN}m" \
+  --duration "\${DURATION_MIN}m" \
   --ramp 5m \
-  --out "reports/alpha-soak-${REGION}.json"
+  --out "reports/alpha-soak-\${REGION}.json"
 
-jq -e '.crash_free_pct >= 99.5' "reports/alpha-soak-${REGION}.json"
-jq -e '.match_found_p95_s <= 8' "reports/alpha-soak-${REGION}.json"
-jq -e '.server_tick_p99_ms <= 8.3' "reports/alpha-soak-${REGION}.json"`],
+jq -e '.crash_free_pct >= 99.5' "reports/alpha-soak-\${REGION}.json"
+jq -e '.match_found_p95_s <= 8' "reports/alpha-soak-\${REGION}.json"
+jq -e '.server_tick_p99_ms <= 8.3' "reports/alpha-soak-\${REGION}.json"`],
           ['yaml', `# milestones/alpha-scope.yaml
 alpha_scope:
   systems:
@@ -457,8 +457,8 @@ rollback:
           ['bash', `#!/usr/bin/env bash
 # release/rollback.sh - practiced rollback, not a guess
 set -euo pipefail
-REGION=${1:?region}
-STABLE=${2:?stable-version}
+REGION=\${1:?region}
+STABLE=\${2:?stable-version}
 
 echo "disabling risky flags in $REGION"
 ./tools/flagctl set ranked_v2 off --region "$REGION"

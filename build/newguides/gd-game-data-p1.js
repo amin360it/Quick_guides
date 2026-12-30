@@ -84,7 +84,7 @@ module.exports = [
           ['Tier 2: read-your-writes and bounded staleness',
            'Profile pages, loadouts and friend lists can be served from regional Redis with a 300-second TTL plus explicit invalidation on the write path, giving sub-10-ms reads at the cost of brief staleness. To protect the player who just bought a skin, tag writes with a monotonic per-account version and have the gateway pass a minimum_version hint; the regional cache compares versions and falls through to the primary when stale. This preserves the user-visible illusion of immediate consistency without turning every read into a cross-continent round trip.'],
           ['Tier 3: eventual derived state',
-           'Leaderboards, analytics dashboards, match history search and recommendations tolerate seconds to minutes of lag. They consume durable Kafka events and are never on the critical path of gameplay or purchases. Failure isolation means a Kafka backlog or ClickHouse outage degrades only tier 3 while login, matchmaking and wallet remain healthy; explicitly document which endpoints may serve stale data during a degradation so incident responders do not page the database team for a lagging报表 job.'],
+           'Leaderboards, analytics dashboards, match history search and recommendations tolerate seconds to minutes of lag. They consume durable Kafka events and are never on the critical path of gameplay or purchases. Failure isolation means a Kafka backlog or ClickHouse outage degrades only tier 3 while login, matchmaking and wallet remain healthy; explicitly document which endpoints may serve stale data during a degradation so incident responders do not page the database team for a lagging reporting job.'],
         ],
         code: [
           ['sql', '-- Tier 1: short, serializable, single-shard transaction\nBEGIN ISOLATION LEVEL SERIALIZABLE;\nSELECT balance_minor FROM wallet\n WHERE account_id = 9001 AND currency = \'GEM\' FOR UPDATE;\nUPDATE wallet SET balance_minor = balance_minor - 500\n WHERE account_id = 9001 AND currency = \'GEM\'\n   AND balance_minor >= 500;\nINSERT INTO idempotency (account_id, key, result_ref)\n VALUES (9001, \'buy-77a1\', \'grant-42\');\nCOMMIT;'],
@@ -195,7 +195,7 @@ module.exports = [
         title: '3.1 Short-Lived Access Tokens and Refresh Rotation',
         lead: 'Signed access tokens keep regional gateways stateless and fast, while rotating refresh tokens preserve the ability to revoke a session without a database lookup on the hot path.',
         h4: [
-          ['Token shape and寿命 budget',
+          ['Token shape and lifetime budget',
            'Issue EdDSA-signed JWT access tokens with a 15-minute lifetime containing account_id, home_region, session_id, status_epoch, device_id and token_version. Keep the payload under 400 bytes because it rides in every gRPC and HTTPS header; avoid embedding entitlements or inventory snapshots that go stale and bloat requests. Regional gateways verify the signature locally from a cached JWKS set rotated every 24 hours with a 48-hour overlap, so a control-plane key service outage never interrupts validation of existing tokens.'],
           ['Refresh token rotation and reuse detection',
            'Store only the SHA-256 hash of an opaque 256-bit refresh token in Redis with a 30-day TTL keyed by session_id, together with its family_id. On each refresh, atomically delete the previous token and issue a new one in the same family; if a previously used token is presented again, treat it as theft, revoke the entire family immediately, force step-up authentication and emit a security event. This gives automatic breach containment without forcing legitimate players to re-login every fifteen minutes.'],
@@ -221,7 +221,7 @@ module.exports = [
         ],
         code: [
           ['redis', '# O(1) global logout: bump epoch and clear session keys\nINCR auth:epoch:9001\nEXPIRE auth:epoch:9001 2592000\nDEL auth:session:s-7b2e auth:refresh:c3f1...\nPUBLISH auth:revocations \'{"account_id":9001,"epoch":19}\'\n\n# Gateway check (pipelined)\nMGET auth:epoch:9001 auth:session:s-7b2e auth:ban:9001'],
-          ['typescript', 'export async function verifySession(\n  claims: TokenClaims, redis: Redis, localEpoch: Map<number, number>\n): Promise<boolean> {\n  const epoch = Math.max(\n    localEpoch.get(claims.accountId) ?? 0,\n    Number(await redis.get(`auth:epoch:${claims.accountId}`) ?? 0)\n  );\n  if (claims.epoch < epoch) return false;\n  return (await redis.exists(`auth:session:${claims.sid}`)) === 1;\n}'],
+          ['typescript', 'export async function verifySession(\n  claims: TokenClaims, redis: Redis, localEpoch: Map<number, number>\n): Promise<boolean> {\n  const epoch = Math.max(\n    localEpoch.get(claims.accountId) ?? 0,\n    Number(await redis.get(`auth:epoch:\${claims.accountId}`) ?? 0)\n  );\n  if (claims.epoch < epoch) return false;\n  return (await redis.exists(`auth:session:\${claims.sid}`)) === 1;\n}'],
         ],
       },
       {

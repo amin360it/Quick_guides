@@ -437,7 +437,23 @@ var GUIDES_CATALOG = [
     ['claude.html', 'Claude'],
     ['ai-models.html', 'AI Models'],
     ['ai-tools.html', 'AI Tools']
-  ] }
+  ] },
+  { id: 'game-development', name: 'Game Development', guides: [
+    ['game-development.html', "Game Development"],
+    ['game-engines.html', "Game Engines & Tools"],
+    ['2d-game-development.html', "2D Game Development"],
+    ['3d-game-development.html', "3D Game Development"],
+    ['single-player-games.html', "Single-Player Games"],
+    ['multiplayer-games.html', "Multiplayer Games"],
+    ['cod-online.html', "COD Online"],
+    ['gta-online.html', "GTA Online"],
+    ['free-fire-online.html', "Free Fire Online"],
+    ['offline-games.html', "Offline Games"],
+    ['game-servers.html', "Game Server Systems"],
+    ['game-data.html', "Game Data & Persistence"],
+    ['game-security.html', "Game Security & Anti-Cheat"],
+    ['game-studio.html', "Game Studio & Production"],
+  ] },
 ];
 
 (function () {
@@ -707,6 +723,20 @@ var GUIDES_CATALOG = [
 // The letter avatar in each card stays the no-JS fallback: hydration replaces
 // it only when a mark is known, so an unknown guide keeps its letter.
 var GUIDE_ICONS = {
+  "game-development.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 12h4l2-5 3 10 2-5h1\"/><rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"3\"/></g>",
+  "game-engines.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m12 3 9 5-9 5-9-5Z\"/><path d=\"m3 13 9 5 9-5\"/><path d=\"m3 17 9 5 9-5\"/></g>",
+  "2d-game-development.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M8 14h3M14 14h3\"/></g>",
+  "3d-game-development.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m12 2 9 5v10l-9 5-9-5V7Z\"/><path d=\"m12 12 9-5M12 12v10M12 12 3 7\"/></g>",
+  "single-player-games.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 5h8a2 2 0 0 1 2 2v11l-6-3-6 3V7a2 2 0 0 1 2-2Z\"/></g>",
+  "multiplayer-games.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"6\" cy=\"12\" r=\"2\"/><circle cx=\"18\" cy=\"6\" r=\"2\"/><circle cx=\"18\" cy=\"18\" r=\"2\"/><path d=\"m8 11 8-4M8 13l8 4\"/></g>",
+  "cod-online.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M12 4v4M12 16v4M4 12h4M16 12h4\"/></g>",
+  "gta-online.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 21h18\"/><path d=\"M5 21V9l4-3v15M13 21V5l6 3v13\"/></g>",
+  "free-fire-online.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v4M12 17v4M3 12h4M17 12h4\"/><circle cx=\"12\" cy=\"12\" r=\"4\"/></g>",
+  "offline-games.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 4h11l3 3v13H5Z\"/><path d=\"M8 12h8M8 16h5\"/></g>",
+  "game-servers.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"1\"/><path d=\"M7 7h.01M7 17h.01\"/></g>",
+  "game-data.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><ellipse cx=\"12\" cy=\"6\" rx=\"8\" ry=\"3\"/><path d=\"M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6\"/></g>",
+  "game-security.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6Z\"/><path d=\"m9 12 2 2 4-4\"/></g>",
+  "game-studio.html": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"7\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M8 7V4h8v3M8 13h8M8 17h5\"/></g>",
   "woocommerce-payments.html": "<path d=\"M3 6h2l2 11h11l2-7H7\"/><circle cx=\"9\" cy=\"20\" r=\"1.5\"/><circle cx=\"17\" cy=\"20\" r=\"1.5\"/>",
   "woocommerce-plugin.html": "<path d=\"M3 6h2l2 11h11l2-7H7\"/><circle cx=\"9\" cy=\"20\" r=\"1.5\"/><circle cx=\"17\" cy=\"20\" r=\"1.5\"/>",
   "woocommerce-theme.html": "<path d=\"M3 6h2l2 11h11l2-7H7\"/><circle cx=\"9\" cy=\"20\" r=\"1.5\"/><circle cx=\"17\" cy=\"20\" r=\"1.5\"/>",
@@ -870,6 +900,7 @@ var GUIDE_ICONS = {
 };
 
 var CAT_ICONS = {
+  "game-development": "<path d=\"M6 12h4l2-5 3 10 2-5h1\"/><rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"3\"/>",
   "foundations": "<polygon points=\"12 2 2 7 12 12 22 7 12 2\"/><polyline points=\"2 17 12 22 22 17\"/><polyline points=\"2 12 12 17 22 12\"/>",
   "languages": "<polyline points=\"16 18 22 12 16 6\"/><polyline points=\"8 6 2 12 8 18\"/>",
   "frontend": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><line x1=\"3\" y1=\"9\" x2=\"21\" y2=\"9\"/><line x1=\"9\" y1=\"21\" x2=\"9\" y2=\"9\"/>",

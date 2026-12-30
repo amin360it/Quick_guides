@@ -28,7 +28,7 @@ const changes = [];
 function replace(s, re, to, label) {
   const found = [...s.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))];
   if (found.length !== 1) throw new Error(`${label}: expected exactly 1 match, got ${found.length}`);
-  const out = s.replace(re, () => to);
+  const out = s.replace(re, typeof to === 'function' ? to : () => to);
   if (out !== s) changes.push(label);
   return out;
 }
@@ -106,7 +106,7 @@ if (!shell.includes(`id: '${CAT}'`)) {
   const ci = shell.indexOf('GUIDES_CATALOG =');
   const cj = shell.indexOf('\n];', ci);
   if (ci < 0 || cj < 0) throw new Error('shell: GUIDES_CATALOG not found');
-  shell = shell.slice(0, cj) + '\n' + group.replace(new RegExp(nl + '$'), '') + shell.slice(cj);
+  shell = shell.slice(0, cj) + ',' + nl + group.replace(new RegExp(nl + '$'), '') + shell.slice(cj);
   changes.push('shell catalog');
 }
 if (!shell.includes(`"${ROSTER[0].file}":`)) {

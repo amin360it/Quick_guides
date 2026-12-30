@@ -138,7 +138,7 @@ const overall = avg(scored.map((x) => x.total));
 const grade = overall >= 98 ? 'A+' : overall >= 95 ? 'A' : overall >= 90 ? 'B+' : overall >= 85 ? 'B' : overall >= 80 ? 'C' : 'D';
 
 console.log('ON-PAGE SEO SCORECARD');
-console.log('pages scored: ' + scored.length + ' (160 guides + 2 hubs)');
+console.log('pages scored: ' + scored.length + ' (' + (scored.length - 2) + ' guides + 2 hubs)');
 console.log('overall: ' + overall.toFixed(1) + '/100  grade ' + grade);
 console.log('');
 for (const [cat, max] of CATS) {

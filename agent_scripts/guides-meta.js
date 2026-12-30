@@ -122,4 +122,116 @@ module.exports = {
     description:
       'Expert system design in 21 days: requirements, estimation, storage, caching, queues, consensus, observability, resilience and an e-commerce capstone.',
   },
+  'game-development.html': {
+    browserTitle: 'Game Development - Complete Architecture Guide',
+    subject: 'Game Development',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Game development end to end: genres, engines, 2D and 3D pipelines, gameplay systems, multiplayer architecture, live operations and studio workflow at scale.',
+  },
+  'game-engines.html': {
+    browserTitle: 'Game Engines & Tools - Complete Guide',
+    subject: 'Game Engines & Tools',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Game engines in depth: scene graphs, ECS, scripting bridges, physics, asset import, build pipelines, profiling and tooling in Godot, Unity and Unreal.',
+  },
+  '2d-game-development.html': {
+    browserTitle: '2D Game Development - Complete Guide',
+    subject: '2D Game Development',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      '2D game development: atlas packing, tilemaps, cameras, collision and physics, skeletal animation, level tools, render order and performance tuning at scale.',
+  },
+  '3d-game-development.html': {
+    browserTitle: '3D Game Development - Complete Guide',
+    subject: '3D Game Development',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      '3D game development: coordinate spaces, forward and deferred rendering, PBR materials, lighting and shadows, shaders, LOD, occlusion and asset pipelines.',
+  },
+  'single-player-games.html': {
+    browserTitle: 'Single-Player Games - Complete Design Guide',
+    subject: 'Single-Player Games',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Single-player game architecture: game loop, state and AI trees, quest graphs, save systems, narrative pacing, determinism and accessibility in practice.',
+  },
+  'multiplayer-games.html': {
+    browserTitle: 'Multiplayer Games - Networked Systems Guide',
+    subject: 'Multiplayer Games',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Multiplayer networking: client and server authority, state and input replication, prediction, reconciliation, lag compensation, interest management and UDP.',
+  },
+  'cod-online.html': {
+    browserTitle: 'COD Online - Competitive FPS Systems Guide',
+    subject: 'COD Online',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Competitive FPS architecture in the Call of Duty style: tick loops, authoritative hit registration, lag compensation, ranked matchmaking and anti-cheat.',
+  },
+  'gta-online.html': {
+    browserTitle: 'GTA Online - Persistent Open World Guide',
+    subject: 'GTA Online',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Persistent open-world multiplayer inspired by GTA Online: world sharding, cell streaming, entity ownership, sessions, missions, economies and persistence.',
+  },
+  'free-fire-online.html': {
+    browserTitle: 'Free Fire Online - Battle Royale Scale Guide',
+    subject: 'Free Fire Online',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Battle royale at Free Fire scale: 100-player match maths, regional server fleets, match allocation, shrink zones, mobile networking and billion accounts.',
+  },
+  'offline-games.html': {
+    browserTitle: 'Offline Games - Local-First Architecture Guide',
+    subject: 'Offline Games',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Offline-first game architecture: durable local saves, atomic checkpoints, deterministic replay, schema migration, offline entitlement and reconnect sync.',
+  },
+  'game-servers.html': {
+    browserTitle: 'Game Server Systems - Global Infrastructure Guide',
+    subject: 'Game Server Systems',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Global game server infrastructure: centralized control plane, regional clusters, dedicated match fleets, Agones and Open Match, failover and uptime targets.',
+  },
+  'game-data.html': {
+    browserTitle: 'Game Data & Persistence - Complete Guide',
+    subject: 'Game Data & Persistence',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Game data systems at scale: account identity, transactional inventories, durable match results, leaderboards, event pipelines, data ownership and analytics.',
+  },
+  'game-security.html': {
+    browserTitle: 'Game Security & Anti-Cheat - Complete Guide',
+    subject: 'Game Security & Anti-Cheat',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Game security and anti-cheat engineering: server validation, client integrity, DDoS mitigation, account protection, cheat telemetry and incident response.',
+  },
+  'game-studio.html': {
+    browserTitle: 'Game Studio & Production - Complete Guide',
+    subject: 'Game Studio & Production',
+    catId: 'game-development',
+    catName: 'Game Development',
+    description:
+      'Running a game studio: specialized engineering teams, milestones and vertical slices, build pipelines, QA, live operations and 24/7 global operations.',
+  },
 };

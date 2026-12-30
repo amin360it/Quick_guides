@@ -416,15 +416,21 @@
 
 ## 🟡 ONGOING
 
-- [ ] **2026-12-29 - Game Development category: 14 expert guides (owner: this agent)**
-  - Source: `C:\Users\user\repo\Quick_Guides\global server system design for gaming.mhtml` (decoded to 33.5 KB text; global gaming server architecture, Free Fire-scale capacity, failure/uptime, teams and staged rollout).
-  - Target: 14 guides at 20 chapters / 120 topics / 200 code samples each, covering game development overview, engines/tools, 2D, 3D, single-player, multiplayer, COD Online, GTA Online, Free Fire Online, offline games, game servers, game data, game security/anti-cheat and game studio.
-  - Wiring: `index.html` tile/chip/cards, `assets/shell.js` catalog + icons, `topics.html`, `searchindex.json`, `sitemap.xml`, `llms.txt`, `AGENTS.md`, `TODOS.md`.
-  - Gates: fragment validation, `check-guide.js`, `run-all-guides.js`, link/band/ch-toc/code-esc/SEO/mode audits and `seo-score.js` at 100/100.
+_None — all recorded tasks are closed._
 
 ## 🔴 PENDING
 
 _All recorded tasks are closed._
+
+## ✅ DONE (2026-12-30 — Game Development category: 14 expert guides)
+
+- [x] **2026-12-29 / 2026-12-30 - Game Development category: 14 expert guides (owner: this agent)**
+  - Source: `C:\Users\user\repo\Quick_Guides\global server system design for gaming.mhtml` (decoded to 33.5 KB text; global gaming server architecture, Free Fire-scale capacity, failure/uptime, teams and staged rollout).
+  - 14 guides, each 20 chapters / 120 topics (`h2` + `h3`) / 300 `h4` prose sections / 200 canonical code samples: `game-development.html`, `game-engines.html`, `2d-game-development.html`, `3d-game-development.html`, `single-player-games.html`, `multiplayer-games.html`, `cod-online.html`, `gta-online.html`, `free-fire-online.html`, `offline-games.html`, `game-servers.html`, `game-data.html`, `game-security.html`, `game-studio.html`.
+  - 20 hand-authored expert chapters salvaged from the authoring parts and overlaid on domain-blueprint composition (`build/newguides/gd-blueprints.js`, `gd-packs.js`, `gd-compose.js`, `gd-build-all.js`, `gd-scaffold-all.js`); COD/GTA/Free Fire framed as public architecture case studies.
+  - Wiring: `index.html` tile/chip/cards/counts, `assets/shell.js` catalog + icons, `topics.html`, `searchindex.json`, `sitemap.xml`, `llms.txt`, `AGENTS.md` counts and File Index, `TODOS.md`.
+  - Library totals: **176 pages (2 hubs + 174 guides), 3,082 chapters, 18,398 topics, 29,312 code samples, ~65 MB**.
+  - Gates (all passing): `validate-fragment.js` and `check-guide.js` on all 14; `run-all-guides.js` 174 OK / 0 FAIL; `check-links.js` 46,396 links / 0 broken; `audit-bands.js` 0 mismatches; `audit-chtoc.js` 0 problems; `audit-a11y.js` clean; `check-codeesc.js --all` 29,312 blocks / 0 defects; `check-codewrap-balance.js` 29,312 openers = closers; `verify-wiring.js` every guide on all five surfaces; `seo-audit.js`, `ldcheck.js`, `seocover.js`, `check-modes4.js`, `contrast.js`, `audit-quotes.js`; `seo-score.js` **100.0/100 (A+), 176/176 pages at 100**.
 
 ## ✅ DONE — wiring (completed 2026-10-09)
 
