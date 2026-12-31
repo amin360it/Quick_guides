@@ -12,6 +12,50 @@
 
 ## ✅ DONE
 
+- [x] **2026-12-31 - Progress docs, sitemap and SEO files synced to current library (completed 2026-12-31)**
+  - [x] `AGENTS.md`: added a current-progress summary for AI agents, added the offline Font Awesome row to the architecture table, fixed the stale skip-target count, and registered `build/tmp/test-mobile-fa.js` in the local checks table.
+  - [x] `sitemap.xml`: refreshed all 220 `<lastmod>` dates to 2026-12-31; `agent_scripts/fix-sitemap.js` now defaults new URLs to 2026-12-31.
+  - [x] `manifest.json`: updated the description from 159 to 204 offline developer guides.
+  - [x] `llms.txt` regenerated from the catalog; `searchindex.json` verified at 218 entries (204 guides + 14 category pages); `index.html` verified to link all 204 guides and all 14 category pages (0 missing).
+  - [x] Fixed 8 meta descriptions outside the 148–156 character range (`aws`, `cat-architecture`, `cat-wordpress`, `cisco`, `network-security`, `pytorch`, `routing-switching`, `w3-css`) across `description`, `og:description` and `twitter:description`.
+  - [x] Ran `seo-audit.js` (0 problems), `seocover.js` (220/220 pages in sitemap, 0 missing/extra), `check-seo.js` (222 pages, 0 problems), and `check-links.js` (50,977 links, 0 broken).
+
+- [x] **2026-12-31 - Offline Font Awesome icons, smaller icon sizing, and separated left/right mobile navs (completed 2026-12-31)**
+  - [x] Downloaded Font Awesome Free 6.7.2 webfonts and CSS into `assets/fontawesome/` and linked them offline via `@import` at the top of `assets/shell.css`; no CDN.
+  - [x] Replaced the old hand-drawn SVG path map with accurate Font Awesome class maps for all 204 guides and 14 categories (`GUIDE_ICONS` / `CAT_ICONS`), covering brands (WordPress, Laravel, Python, Docker, AWS, etc.) and distinct topic icons instead of duplicated cube/card glyphs.
+  - [x] Fixed mega-menu category-name icons: the old hydration code overwrote their FA class with `am-glyph` only; now `classList.add('am-glyph')` preserves it. All icons use `width/height:1em` so no icon exceeds its title/category text; card plates are 36px with a 15px glyph matching the 15px title.
+  - [x] Replaced the glitched header Guides button SVG with a clean `fa-solid fa-layer-group` icon (`.nav-btn-ic`), verified inside the button at all widths.
+  - [x] Split the two mobile navs: left = Browse drawer with quick links + 14 category page links on hubs/category/search, and an expandable Category pages block above the chapter TOC on guide pages; right Guides panel = "All 204 guides" with 14 expandable category groups, every guide link and an Open category page link, plus filter. No duplicate guide list in the left drawer and no duplicate category list in the right panel.
+  - [x] Verified in headless Chrome across index, cat-networking, cat-web-basics, topics, numpy, search and favorites at 320–1440px: FA webfont loads offline, 204/204 guide icons and 14/14 category icons render, all icons ≤ title size, header button icon inside bounds, no horizontal overflow, filters and expandable groups work, Escape/backdrop/close/resize close panels, and all 204 guide + 14 category links resolve. New test: `build/tmp/test-mobile-fa.js` -> ALL CHECKS PASSED.
+
+- [x] **2026-12-31 - Mobile left/right navigation rebuilt with icons and full guide catalog (completed 2026-12-31)**
+  - [x] `assets/shell.js`: new shared mobile navigation module builds both panels at runtime from `GUIDES_CATALOG` / `GUIDE_ICONS` / `CAT_ICONS`. The left panel is the Browse drawer on index/category/search pages and the enhanced chapter sidebar on guides/favorites. The right panel is the Guides panel with a live filter, quick links, 14 category links and all 204 guide links with icons; each category link also opens its category page. Escape, close buttons, backdrops, link clicks and resize to desktop all close the open panel cleanly.
+  - [x] Removed the old hub drawer handler from `assets/hub.js` and the old guide-burger toggle from `assets/shell.js`. Bottom-nav Contents now clicks the burger so one handler owns open/close state, `aria-expanded` and scroll lock.
+  - [x] Added the 14 missing Networking guide icons and 2 missing category icons (`web-basics`, `networking`); all 204 cards on index and category pages now show marks. Category dropdown links and mega-menu column headings also carry category icons.
+  - [x] `assets/shell.css`: new `.mnav` left/right panel styles, `side-mobile` guide sidebar head + quick links, 44px targets, safe-area padding, token-only colours and scrollbar coverage for `.mnav-body`. Breakpoints aligned: top bar, burger, Guides button and guide sidebar switch together at 1100px.
+  - [x] Verified in headless Chrome across index, category, guide, search and favorites pages at 320, 360, 390, 414, 540, 768, 900, 1024, 1100, 1101, 1280 and 1440px: no horizontal overflow or header clipping, panels fit the viewport, open/close/Escape/backdrop/resize work, 204/204 guide icons and 14/14 category icons appear in both panels, filters work, and all cards show icons. Existing checks pass (`run-all-guides` 204/204, `check-links` 0 broken, `audit-a11y`, `audit-quotes`, `audit-chtoc`, `check-modes4`, `check-css3`, `verify-favorites`, `test-catmenu-pages`, `test-index-chips`, `test-mode-sync`, `test-mode-all`).
+
+- [x] **2026-12-31 - Colour-mode picker sync after theme changes (completed 2026-12-31)**
+  - [x] `assets/shell.js`: restored mode UI sync in `syncChrome()` — the header label and swatch now follow the chosen mode (`modeDef` + `currentMode`), the mode button gets both title and aria-label, and every `#modePop` row gets `aria-checked` plus the `.on` class so the active palette is marked with a checkmark and keyboard focus lands on it.
+  - [x] Mode row creation sets `aria-checked="false"` and uses `✓` for the active tick; swatch uses the mode identity colour across light and dark themes.
+  - [x] Verified in headless Chrome across all 10 modes and both themes: `label`, `swatch`, `data-mode`, `.on`, `aria-checked` and popover text contrast stay correct after theme toggles; `node --check assets/shell.js` OK; `check-modes4.js` clean.
+
+- [x] **2026-12-31 - Sixteen new foundation/data guides, 14 category pages, header mega menus (completed 2026-12-31)**
+  - [x] Added 16 root-level guides at full depth (20 chapters / 120 topics / 200 code samples each): aws, cybersecurity, data-science, dsa, gen-ai, google-sheets, intro-to-html-css, intro-to-programming, numpy, pandas, power-bi, pytorch, sass, scipy, swift, w3-css.
+  - [x] Built the generator pipeline in `build/newguides/`: `xx-roster.js`, `xx-blueprints.js`, `xx-packs.js`, `xx-compose.js`, `xx-build-all.js`, `xx-scaffold-all.js`, `xx-wire-shell.js` and `xx-wire-hubs.js`; catalog + icons wired in `assets/shell.js`, guides linked from `index.html`, `topics.html`, `searchindex.json`, `sitemap.xml`, `llms.txt` and `manifest.json`.
+  - [x] Regenerated the 14 category pages `cat-<id>.html` from the catalog (full hub header/footer, skip link, `main#content`, guide cards); index tiles, category sections, hero stats and JSON-LD ItemList now carry all 204 guides and 14 categories.
+  - [x] Header navigation: `assets/shell.js` builds the Guides mega menu (204 guide links in 14 category columns, filter box) plus a Categories dropdown (14 top-level category pages with counts), inserted before `.spacer` on every page; `assets/shell.css` carries the panel styles and z-index above the sticky header. Mobile off-canvas carries the same categories and links.
+  - [x] Synced every aggregate count in `index.html` via `agent_scripts/fix-index-counts.js` (cat pages excluded from guide counts, category chips rebuilt from the catalog, footer, features copy, pillars, head descriptions, JSON-LD counts). `build/tmp/make-index.js` now excludes `cat-*.html` from the File Index.
+  - [x] Verified: `run-all-guides.js` 204/204 OK; `check-codeesc.js --all` 35,352 blocks, 0 raw-tag / 0 error double-escapes; `check-links.js` 50,977 links, 0 broken; `audit-chtoc` / `audit-a11y` / `audit-quotes` / `check-modes4` / `contrast` / `audit-bands` / `verify-wiring` / `seo-audit` / `ldcheck` / `seocover` / `seo-score` (220/220 pages at 100) all clean. Headless Chrome checked the Categories dropdown on `index.html`, `cat-networking.html` and `numpy.html` (open, 14 links, z-index 70 above header).
+  - [x] Library totals: **204 guides + 14 category pages + 2 hubs (220 pages), 3,686 chapters, 22,022 topics, 35,352 code samples, ~76 MB**. AGENTS.md counts and File Index regenerated.
+
+
+- [x] **2026-12-31 - Networking guides + category pages (completed 2026-12-31)**
+  - [x] Added 14 new root-level networking guides at full depth (20 chapters / 120 topics / 200 code samples each): networking-basics, ccna, ccnp, cisco, mikrotik, enterprise-network-building, cisco-packet-tracer, network-cabling, routing-switching, wireless-networking, network-security, wan-sdwan, data-center-networking, network-operations.
+  - [x] Expanded existing `network-design.html` (+2 chapters, now 21/90/47) and `tech-networking.html` (+2 chapters, now 23/114/68) with relevant networking topics; recategorized both from DevOps to Networking in catalog/meta/breadcrumbs.
+  - [x] Added root-level category pages for all 14 categories as `cat-<id>.html` (name-based, no collisions with existing guide filenames) with category cards/links; index category tiles now navigate to category pages and index includes Networking section/cards.
+  - [x] Wired catalog/metadata/index/topics/searchindex/sitemap/llms; excluded cat pages from guide validators/searchindex/topics. Checks: `run-all-guides` 188/188 OK, `check-codeesc --all` 0 raw/0 error (25 warnings), `check-links` 48726/0 broken.
+
 - [x] **2026-12-21 - On-page SEO completed and scored (completed 2026-12-21)**
   - [x] `search.html` / `favorites.html`: `noindex, follow` — they are app pages excluded from the sitemap and were indexable thin content.
   - [x] 70 guides: empty `TechArticle.hasPart` rebuilt from their own `h2` chapters (996 entries) by `build/tmp/fix-haspart.js`, guarded on graph shape, existing entries and byte growth.
@@ -566,3 +610,6 @@ Band counts validated with `check-guide.js`, `audit-chtoc.js`, and `check-codees
 - [x] **Per-guide section autocomplete** — `#searchAuto` dropdown in `shell.css` + JS logic in `shell.js`; matches h2/h3 + topic-desc; navigate with arrows, jump with Enter, dismiss with Esc
 - [x] **Bottom nav mobile** — `.botnav` CSS in `shell.css`; JS injection shows only below 760px; `.to-top` raised via `env(safe-area-inset-bottom)`; 4 page-aware links
 - [x] **Repo health** — stray `package.json` + `package-lock.json` removed; `node --check` clean on `shell.js`; `verifynew.js` passes (2 expected-only: react.html email id from code sample; search.html no TOC — both documented)
+  - [x] **2026-12-31 - Extended Networking guide with modern topics (Modern Networking - Cloud, Automation and Zero Trust)**   
+  - [x] Added new guide `modern-networking.html` (20 chapters, 120 topics, 200 code samples) to the Networking catalog and updated all derived files.   
+  - [x] Fixed meta description length and regenerated SEO / sitemap / llms / search index.

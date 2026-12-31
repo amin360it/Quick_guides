@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const SITE = 'https://amin360it.github.io/quick-guides';
-const TODAY = '2026-11-29';
+const TODAY = '2026-12-31';
 
 const ARTIFACTS = new Set(['search.html', 'favorites.html', 'test.html']);
 const pages = fs

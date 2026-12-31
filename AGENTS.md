@@ -4,23 +4,34 @@
 
 A static, zero-dependency knowledge library for software engineering topics. One `.html` file per topic, with all styling and client behaviour coming from **two shared asset files**. No build step in the shipped output, no framework, no package manager, no CDN.
 
-**176 pages: 2 hubs + 174 guides.** Work state lives in **`TODOS.md`** — read it before starting work, update it when done.
+**221 pages: 2 hubs + 205 guides + 14 category pages.** Work state lives in **`TODOS.md`** — read it before starting work, update it when done.
+
+### Current progress — updated 2026-12-31
+
+- **Library size:** 205 guides, 14 category pages, 2 hubs (221 content pages), plus the 2 app pages `search.html` and `favorites.html`.
+- **Home page:** `index.html` carries 204 guide cards with icons and links to all 14 category pages. Category pages (`cat-<id>.html`) each list their guides; every catalog guide and category link resolves.
+- **Header menus:** desktop Guides mega menu lists all 205 guides in 14 category columns with a live filter; the Categories dropdown lists all 14 category pages. Mobile has two separate panels: left = category pages (plus chapter TOC on guides), right = all 205 guides in expandable category groups.
+- **Icons:** Font Awesome Free 6.7.2 is stored offline in `assets/fontawesome/` and imported at the top of `assets/shell.css`. `GUIDE_ICONS` and `CAT_ICONS` live in `assets/shell.js`; every icon is capped at `1em` so it never exceeds its title.
+- **SEO/index files:** `sitemap.xml` has 221 URLs, `llms.txt` maps all 14 categories and 205 guides, `searchindex.json` has 219 entries (205 guides + 14 category pages), `robots.txt` lists crawler groups and the sitemap, and `manifest.json` describes the 205-guide library.
+- **Last passed checks:** `build/tmp/test-mobile-fa.js` (all checks passed), `check-links.js` (50,977 links, 0 broken), `check-css3.js`, `audit-a11y.js`, `audit-quotes.js`, `check-agents.js`, `check-agents-integrity.js`, `seo-audit.js` (0 problems), `seocover.js` (220/220), `check-seo.js` (222 pages, 0 problems).
 
 ## Architecture at a Glance
 
 | Layer | Details |
 |---|---|
-| **Entry point** | `index.html` — the landing page. Linked from every header on all 176 pages. |
+| **Entry point** | `index.html` — the landing page. Linked from every header on all 221 pages. |
 | **Topic index** | `topics.html` — every chapter in the library, searchable, each linking to its anchor. |
-| **Guides** | 160 `.html` files, one per technology. |
+| **Guides** | 205 `.html` files, one per technology. |
+| **Category pages** | 14 `cat-<id>.html` pages, one per catalog category, linked from the index tiles and the header Categories dropdown. |
 | **Launcher** | `CMD.bat` — runs `start`, opening `index.html` in the default browser. |
 | **Shared CSS** | `assets/shell.css` — brand tokens, guide chrome, nav, scrollbars. |
-| **Hub CSS** | `assets/hub.css` — only the two hub pages. Loaded *in addition to* `shell.css`. |
+| **Hub CSS** | `assets/hub.css` — the two hub pages and the 14 category pages. Loaded *in addition to* `shell.css`. |
 | **Shared JS** | `assets/shell.js` — TOC, search, theme, progress, back-to-top, nav. |
-| **Hub JS** | `assets/hub.js` — only the two hub pages. |
+| **Hub JS** | `assets/hub.js` — the two hub pages and the 14 category pages. |
 | **Brand art** | `assets/brand/logo.png`, `assets/brand/hero.jpg`, rebuilt by `assets/brand/build-assets.ps1`. |
 | **SEO** | `robots.txt`, `sitemap.xml`, `manifest.json`, `llms.txt` at the repo root. |
 | **Fonts** | JetBrains Sans + Mono, base64-embedded inside `shell.css`. |
+| **Icons / icon font** | `assets/fontawesome/` — offline Font Awesome Free 6.7.2 (`css/all.min.css` + `webfonts/`), imported at the top of `shell.css`; no CDN. Maps are `GUIDE_ICONS` / `CAT_ICONS` in `shell.js`. |
 | **Task tracking** | `TODOS.md` — the master work list (DONE / ONGOING / PENDING). Read it before starting work; update it when done. |
 | **Temp / build work** | `build/` — scripts in `build/`, scratch in `build/tmp/`, backups in `build/bak/`. Never outside this repo. |
 
@@ -38,7 +49,7 @@ A static, zero-dependency knowledge library for software engineering topics. One
 
 - All-lowercase, hyphen-separated: `laravel-vue.html`, `dotnet-vue.html`, `vue-nuxt-capacitor.html`
 - One file = one technology/topic
-- `<title>` follows `"<Subject> - <Descriptor>"`, unique across all 176 pages
+- `<title>` follows `"<Subject> - <Descriptor>"`, unique across all 221 pages
 
 ## Anatomy of a Guide File
 
@@ -85,7 +96,7 @@ A static, zero-dependency knowledge library for software engineering topics. One
 When editing or creating a guide, **never break these**:
 
 1. **Colours come from tokens.** Never hard-code a colour; use `var(--*)`. Every token has a `[data-theme="dark"]` counterpart. The only exemptions are the four wordmark declarations in the split-gradient block, which reproduce the artwork.
-2. **Header lockup is identical on all 176 pages.** `logo.png` → `Amin` → `360iT` → chevron → page name. Edit it in `assets/shell.css` and the generators, never one file.
+2. **Header lockup is identical on all 221 pages.** `logo.png` → `Amin` → `360iT` → chevron → page name. Edit it in `assets/shell.css` and the generators, never one file.
 3. **Class prefix is `am-`, tokens are `--am-*`.** The old `w3-` / `--ws-` prefixes are gone.
 4. **Code blocks**: `<div class="codeWrap"><pre><code>…</code></pre></div>`, entity-escaped once, never hand-highlighted. See "The codeWrap contract" below — the opener, the closer and the *element* all have to agree.
 5. **Callouts**: only `tip` / `warn` / `note`.
@@ -166,7 +177,8 @@ Every page opens with a skip link, and it is the **first focusable element** in
 ```
 
 This is WCAG 2.4.1, and it is not theoretical here: the header carries a burger,
-the logo, a Guides dropdown listing all 174 guides, the mode control and the
+the logo, a Guides mega menu listing all 205 guides, a Categories dropdown
+listing all 14 category pages, the mode control and the
 theme toggle, so a keyboard user otherwise tabs through roughly a hundred stops
 before reaching the first heading.
 
@@ -177,8 +189,8 @@ Three things are load-bearing:
   or `visibility:hidden` removes it from the tab order entirely, which is the
   opposite of the point.
 - **The target must exist on every page.** Guides have `main#content`. The two
-  hubs carry `<main class="am-main">` and were given `id="content"` so all 163
-  pages have exactly one skip target.
+  hubs carry `<main class="am-main">` and were given `id="content"` so every
+  content page has exactly one skip target.
 - **`main#content` carries `scroll-margin-top`.** The header is sticky, so a
   bare jump lands the first heading underneath it.
 
@@ -199,9 +211,9 @@ definitions are not written down anywhere else:
 | `code samples` | canonical `codeWrap` blocks | 424 |
 
 `topics` is the one that gets misread. It is *not* the subsection count on its
-own, so comparing it against `<h3>` alone reports a false mismatch on all 160
-guides. Library-wide the two happen to coincide — 2,802 chapters + 13,916
-subsections = 18,398 — which is why `topics.html`'s "18,398 topics" and the sum of
+own, so comparing it against `<h3>` alone reports a false mismatch on all 204
+guides. Library-wide the two happen to coincide — 3,686 chapters + 18,336
+subsections = 22,022 — which is why `topics.html`'s "22,022 topics" and the sum of
 every band's `topics` agree, and why a per-guide mismatch means only one thing:
 that guide's chapter or subsection count is wrong.
 
@@ -297,6 +309,50 @@ header.top .topnav{order:0;}   header.top .mode-wrap{order:3;}
 
 Note `.mode-wrap > .btn`, `#themeBtn` and `#favBtn` all resolve `height:100%` from `header.top .btn`, and `.mode-wrap` carries `align-self:stretch` for the same reason. If you ever move the popover anchor, re-check that the popover's `right:0` still resolves against `.mode-wrap`. The star is injected by `shell.js`, never written into a page: its DOM sibling order is irrelevant as long as `order:4` stays.
 
+### Header mega menus: Guides + Categories
+
+`assets/shell.js` builds the top navigation once for every page and moves
+`#topnav` immediately after the lockup, before `.spacer`, so the spacer keeps
+pushing the right-hand controls over on both hub and guide headers. Two menus
+are built from the same `GUIDES_CATALOG` that feeds `index.html`:
+
+- **Guides** (`#tnGuidesBtn`, `.tn-mega-panel`) is the mega menu. It is a fixed
+  four-column panel of all 204 guide links grouped by the 14 top-level
+  categories, with a filter box at the top and an "All guides and topics" link
+  at the bottom. Columns flow in balanced CSS columns (`columns:4`,
+  `break-inside:avoid`), not a grid.
+- **Categories** (`#tnCatsBtn`, `.tn-cat-menu`) is the top-level category list:
+  one link per `cat-<id>.html` with a guide count, and an `active` state on the
+  current category page.
+
+Both open on hover and click, close on Escape, outside click and focus-out,
+and their panels sit at `z-index:70` above the sticky header (`60`). Below
+1100px the top bar hides and the header shows the burger on the left and the
+Guides button on the right. `assets/shell.js` builds both mobile panels from
+the same catalog, and they stay different on purpose: the left panel links to
+the 14 category pages (on index/category/search pages as the Browse drawer, and
+on guides/favorites as an expandable "Category pages" block above the chapter
+TOC), while the right Guides panel lists all 205 guides in expandable category
+groups with `<details>` plus a live filter. Every guide and category link shows
+its icon, and every icon is capped at `1em` so it never exceeds its title.
+Pressing Escape, a close button, the backdrop or resizing above 1100px closes an
+open panel and releases the scroll lock.
+
+Icons are **Font Awesome Free 6.7.2, stored offline** under
+`assets/fontawesome/` (`css/all.min.css` + `webfonts/`) and imported once at
+the top of `assets/shell.css`; there is no CDN. `GUIDE_ICONS` and `CAT_ICONS`
+in `assets/shell.js` map each guide/category to a Font Awesome class string;
+`iconSvg()` returns an `<i>` for those and keeps SVG inline only for small UI
+glyphs. To add or change an icon, edit the map; do not overwrite the icon class
+when hydrating, because `classList.add('am-glyph')` preserves the FA class.
+
+Category pages (`cat-<id>.html`) are generated from the catalog by
+`build/newguides/xx-wire-hubs.js`. They copy the hub header/footer byte for byte,
+carry `main#content` so the skip target exists, and are excluded from the guide
+counts and validators by the `cat-` prefix (`fix-index-counts.js`,
+`make-index.js`, `run-all-guides.js`, `searchindex.json` includes them as
+category entries). The index tiles link to them.
+
 ### Why the hero is text-only
 
 The hero deliberately does **not** use `hero.jpg` as a background. That image has the logo, the wordmark, the tagline and all four pillars baked into its pixels, so using it repeated the entire brand block about 100 px below the header. It also cost 116 KB, needed a 78–94 % black scrim to stay readable — which hid the globe and the waves — and its baked-in white text forced the hero dark in **both** themes, so light mode could never apply. The brand is carried by the header lockup instead, and the eyebrow is the one place the tagline appears. `hero.jpg` is still the social-card image.
@@ -310,7 +366,7 @@ Themed once in `assets/shell.css`, for two engines:
 
 Tokens: `--scroll-size`, `--scroll-size-h` (theme-invariant, `:root` only), and `--scroll-track`, `--scroll-thumb`, `--scroll-thumb-hov`, `--scroll-thumb-active`, `--scroll-thumb-border` (both themes).
 
-Covered regions: `nav#toc`, `.topnav .tn-scroll`, `.am-side-nav`, `.am-drawer`, `.am-tlist`, `.codeWrap pre`, `.table-scroll`, `table`, `.mode-pop`.
+Covered regions: `nav#toc`, `.topnav .tn-scroll`, `.am-side-nav`, `.am-drawer`, `.mnav-body`, `.am-tlist`, `.codeWrap pre`, `.table-scroll`, `table`, `.mode-pop`.
 
 **Adding a scrolling region means adding it to both groups in the same block.** Do not add a private scrollbar rule elsewhere. The thumb **must clear 3:1 against its own track** (WCAG 1.4.11) or it is invisible to anyone with low vision — that is why `--scroll-thumb` is a full brand blue rather than a tint. The base themes are 8.81:1 light and 12.61:1 dark; `modes.js` solves every mode to at least 3.1:1. Verify with `verifyscroll.js`.
 
@@ -335,7 +391,7 @@ These tokens live in `:root` and **must not** appear in any of the 20 palette bl
 
 ## Per-chapter Contents
 
-Every chapter with sub-headings carries a `.ch-toc` block directly after its `<h2>`: a `.ch-toc-head` button that toggles `.collapsed`, and a `.ch-toc-list` of links. It is pre-rendered into all 174 guides, with `shell.js` building it at runtime only as a fallback.
+Every chapter with sub-headings carries a `.ch-toc` block directly after its `<h2>`: a `.ch-toc-head` button that toggles `.collapsed`, and a `.ch-toc-list` of links. It is pre-rendered into all 205 guides, with `shell.js` building it at runtime only as a fallback.
 
 The list is **vertical, one entry per line**, with a spine-and-node rail drawn in CSS. It was once `grid-template-columns:repeat(auto-fill,minmax(280px,1fr))`, which is wrong here: a chapter's contents is a *sequence* (3.1, then 3.2), and a row-flowing grid put 3.1 beside 3.3, so reading order stopped matching document order — and every individual declaration was legal CSS, so nothing caught it.
 
@@ -392,7 +448,7 @@ Change `siteUrl` there and re-run the generators. It feeds canonical, `og:url`, 
 - full Twitter / X card, `summary_large_image`
 - JSON-LD — `TechArticle` + `hasPart` per chapter + `BreadcrumbList` on guides; `WebSite` (with `SearchAction`) + `CollectionPage` + `ItemList` + `BreadcrumbList` on the hubs
 
-Root files: `robots.txt` (allow all, explicit AI-crawler groups, sitemap), `sitemap.xml` (176 URLs, hubs weighted highest), `manifest.json`, `llms.txt` (the catalog as a Markdown map for LLM crawlers, generated by `build/tmp/make-llms.js`).
+Root files: `robots.txt` (allow all, explicit AI-crawler groups, sitemap), `sitemap.xml` (221 URLs, hubs weighted highest), `manifest.json`, `llms.txt` (the catalog as a Markdown map for LLM crawlers, generated by `build/tmp/make-llms.js`).
 
 ### Every title-shaped field must be unique
 
@@ -453,7 +509,7 @@ Run from `build/`. All must pass before a change is done.
 
 | Script | Checks |
 |---|---|
-| `finalcheck.js` | **does not exist here** — would check 176 pages: brand tokens + contrast, lockup uniformity, theme default, back-to-top, links/anchors, index-nav-disk parity, TOCs, hub leanness, CSS integrity |
+| `finalcheck.js` | **does not exist here** — would check 220 pages: brand tokens + contrast, lockup uniformity, theme default, back-to-top, links/anchors, index-nav-disk parity, TOCs, hub leanness, CSS integrity |
 | `seoverify.js` | SEO: 24 head tags per page, uniqueness, description length, JSON-LD, sitemap, one `h1` before the first `h2` |
 | `verifyhub.js` | Hub selector/JS alignment, tag balance, styled classes, resolvable hrefs |
 | `verifymodes.js` | Ten colour modes consistent across `modes.js`, `shell.js` and `shell.css`; 20 palette blocks of 35 tokens; the base `:root` / dark blocks correct **without** `data-mode`; both generators carry both axes; cascade order |
@@ -489,7 +545,7 @@ here are in `agent_scripts/` and `build/tmp/`, and they cover less.
 | `agent_scripts/check-guide.js <file>` | Per guide: one `h1`, `h2`==sections, every `h2`/`h3` carries `data-toc`, one `nav#toc`, one `ch-toc` per section, no heading closed by the wrong tag, no duplicate element ids, sidebar chapter parity, all three band counts, description length, and double-escaped entities that are **not** inside a `<code>` span or a code sample |
 | `agent_scripts/check-codeesc.js --all` | Every code sample in every guide for raw `<` and bare `&`. Scans **canonical openers only** — see "The codeWrap contract" |
 | `agent_scripts/validate-fragment.js <frag>` | A build fragment before it is spliced into a guide |
-| `build/tmp/run-all-guides.js` | Runs `check-guide.js` across all 159 and summarises |
+| `build/tmp/run-all-guides.js` | Runs `check-guide.js` across all 204 guides and summarises |
 | `build/tmp/check-links.js` | Link and anchor integrity, with code samples stripped first — otherwise every sample's own `href="app/tokens.css"` reads as broken |
 | `build/tmp/check-modes4.js` | All 20 palette blocks declare exactly the base palette's 35 tokens, no more and no fewer |
 | `build/tmp/contrast.js` | WCAG AA on the brand pairs and the scrollbar thumb, both themes |
@@ -498,6 +554,7 @@ here are in `agent_scripts/` and `build/tmp/`, and they cover less.
 | `build/tmp/audit-a11y.js` | Every guide: skip link, `main#content`, `aria-label` on the icon buttons, `aria-expanded` on the mode button, `aria-label` on the sidebar, `lang`, viewport |
 | `build/tmp/audit-chtoc.js` | Per chapter: every `h3[data-toc]` listed in its Contents block exactly once, in document order; sidebar chapters and anchors resolve |
 | `build/tmp/audit-quotes.js` | No stray quote inside a `data-*` attribute — the `data-toc"` trap |
+| `build/tmp/test-mobile-fa.js` | Headless Chrome check at 320–1440px: offline Font Awesome loads, 204 guide + 14 category icons render, every icon is ≤ its title, mega/left/right mobile panels open and close, filters and expandable groups work, no horizontal overflow, and all guide/category links resolve |
 
 `check-guide.js` had two counting bugs worth remembering, both fixed here and
 both of which pointed at innocent pages:
@@ -720,116 +777,137 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 
 ## File Index
 
-174 guides, 18398 topics, 29312 code samples, ~65 MB. The **Guide** column is the visible h1 band. Measured 2026-12-30 by `build/tmp/make-index.js`, which counts a topic as a chapter plus its subsections and a code sample as a well-formed `<div class="codeWrap"><pre><code>` block.
+204 guides, 22022 topics, 35352 code samples, ~76 MB. The **Guide** column is the visible h1 band. Measured 2026-12-31 by `build/tmp/make-index.js`, which counts a topic as a chapter plus its subsections and a code sample as a well-formed `<div class="codeWrap"><pre><code>` block.
 
 | File | Guide | Chapters | Topics | Code | Size |
 |---|---|---:|---:|---:|---:|
 | `dotnet-vue.html` | .NET Core + Vue | 18 | 68 | 34 | 84 KB |
-| `2d-game-development.html` | 2D Game Development | 20 | 120 | 200 | 389 KB |
+| `2d-game-development.html` | 2D Game Development | 20 | 120 | 200 | 388 KB |
 | `3d-game-development.html` | 3D Game Development | 20 | 120 | 200 | 388 KB |
 | `aamarpay.html` | AamarPay | 20 | 120 | 200 | 368 KB |
 | `actix-web.html` | Actix Web | 5 | 24 | 38 | 39 KB |
 | `adonisjs.html` | AdonisJS | 28 | 168 | 280 | 594 KB |
 | `db-design.html` | Advanced Database System Design | 19 | 135 | 182 | 927 KB |
-| `adyen.html` | Adyen | 20 | 120 | 200 | 365 KB |
+| `adyen.html` | Adyen | 20 | 120 | 200 | 364 KB |
 | `ai-engineering.html` | AI Engineering | 18 | 119 | 93 | 215 KB |
-| `ai-models.html` | AI Models | 14 | 74 | 110 | 253 KB |
-| `ai-tools.html` | AI Tools | 28 | 168 | 280 | 573 KB |
-| `alpinejs.html` | Alpine.js | 12 | 63 | 43 | 98 KB |
+| `ai-models.html` | AI Models | 14 | 74 | 110 | 252 KB |
+| `ai-tools.html` | AI Tools | 28 | 168 | 280 | 572 KB |
+| `alpinejs.html` | Alpine.js | 12 | 63 | 43 | 97 KB |
 | `angular.html` | Angular | 28 | 168 | 280 | 589 KB |
-| `angularjs.html` | AngularJS | 28 | 168 | 280 | 605 KB |
-| `kafka.html` | Apache Kafka | 28 | 168 | 280 | 577 KB |
+| `angularjs.html` | AngularJS | 28 | 168 | 280 | 604 KB |
+| `kafka.html` | Apache Kafka | 28 | 168 | 280 | 576 KB |
 | `api-design.html` | API Design | 13 | 120 | 349 | 612 KB |
 | `aspnet-core.html` | ASP.NET Core 10 | 11 | 63 | 91 | 160 KB |
 | `aspnet-core-advanced.html` | ASP.NET Core 10 — Advanced | 19 | 133 | 263 | 329 KB |
 | `authorize-net.html` | Authorize.Net | 20 | 120 | 200 | 371 KB |
+| `aws.html` | AWS | 20 | 120 | 200 | 368 KB |
 | `axios.html` | Axios | 12 | 59 | 40 | 93 KB |
 | `axum.html` | Axum | 5 | 24 | 38 | 43 KB |
 | `bkash.html` | bKash | 28 | 168 | 280 | 506 KB |
 | `blazor.html` | Blazor | 20 | 119 | 109 | 241 KB |
-| `bootstrap5.html` | Bootstrap 5 | 13 | 68 | 49 | 110 KB |
+| `bootstrap5.html` | Bootstrap 5 | 13 | 68 | 49 | 109 KB |
 | `braintree.html` | Braintree | 20 | 120 | 200 | 367 KB |
-| `electron-apps.html` | Building Service Apps with Electron | 7 | 40 | 69 | 88 KB |
+| `electron-apps.html` | Building Service Apps with Electron | 7 | 40 | 69 | 87 KB |
 | `bun.html` | Bun | 10 | 47 | 56 | 106 KB |
-| `c-programming.html` | C Programming | 12 | 60 | 95 | 446 KB |
+| `c-programming.html` | C Programming | 12 | 60 | 95 | 445 KB |
 | `winforms-wpf.html` | C# .NET 10 Desktop | 13 | 85 | 82 | 205 KB |
 | `csharp.html` | C# 14 &amp; .NET 10 | 20 | 154 | 257 | 988 KB |
 | `cpp-programming.html` | C++ Programming | 9 | 34 | 49 | 243 KB |
 | `capacitor.html` | Capacitor | 17 | 106 | 143 | 208 KB |
-| `chatgpt.html` | ChatGPT | 11 | 45 | 23 | 105 KB |
-| `checkout-com.html` | Checkout.com | 20 | 120 | 200 | 370 KB |
+| `ccna.html` | CCNA | 20 | 120 | 200 | 357 KB |
+| `ccnp.html` | CCNP Enterprise | 20 | 120 | 200 | 361 KB |
+| `chatgpt.html` | ChatGPT | 11 | 45 | 23 | 104 KB |
+| `checkout-com.html` | Checkout.com | 20 | 120 | 200 | 369 KB |
 | `cicd.html` | CI/CD | 18 | 68 | 20 | 78 KB |
+| `cisco.html` | Cisco | 20 | 120 | 200 | 355 KB |
+| `cisco-packet-tracer.html` | Cisco Packet Tracer | 20 | 120 | 200 | 362 KB |
 | `claude.html` | Claude | 10 | 52 | 24 | 112 KB |
-| `cod-online.html` | COD Online | 20 | 120 | 200 | 379 KB |
+| `cod-online.html` | COD Online | 20 | 120 | 200 | 378 KB |
 | `cpanel.html` | cPanel and WHM | 8 | 56 | 77 | 214 KB |
 | `css.html` | CSS3 | 13 | 65 | 210 | 353 KB |
+| `cybersecurity.html` | Cybersecurity | 20 | 120 | 200 | 342 KB |
 | `dart.html` | Dart 3 | 17 | 155 | 703 | 1569 KB |
+| `data-center-networking.html` | Data Center Networking | 20 | 120 | 200 | 363 KB |
+| `data-science.html` | Data Science | 20 | 120 | 200 | 405 KB |
+| `dsa.html` | Data Structures &amp; Algorithms | 20 | 120 | 200 | 421 KB |
 | `database-design-relational.html` | Database Design Relational | 28 | 168 | 280 | 611 KB |
 | `database.html` | Databases | 19 | 86 | 44 | 113 KB |
 | `digital-marketing.html` | Digital Marketing | 7 | 41 | 71 | 101 KB |
 | `django.html` | Django | 28 | 168 | 280 | 570 KB |
 | `docker.html` | Docker | 28 | 168 | 280 | 574 KB |
-| `docker-compose.html` | Docker Compose | 13 | 60 | 61 | 115 KB |
+| `docker-compose.html` | Docker Compose | 13 | 60 | 61 | 114 KB |
 | `domains-hosting.html` | Domains and Hosting | 20 | 125 | 70 | 220 KB |
-| `ejs.html` | EJS | 28 | 168 | 280 | 581 KB |
+| `ejs.html` | EJS | 28 | 168 | 280 | 580 KB |
 | `ejs-express.html` | EJS + Express | 28 | 168 | 280 | 594 KB |
 | `elasticsearch.html` | Elasticsearch | 28 | 168 | 280 | 572 KB |
 | `electron-js.html` | Electron JS | 28 | 168 | 280 | 600 KB |
+| `enterprise-network-building.html` | Enterprise Network Building | 20 | 120 | 200 | 374 KB |
 | `excel.html` | Excel | 28 | 168 | 280 | 574 KB |
 | `flutter.html` | Flutter | 20 | 175 | 424 | 1497 KB |
 | `flutterwave.html` | Flutterwave | 14 | 84 | 140 | 263 KB |
 | `fontawesome-icons.html` | Font Awesome &amp; Material Icons | 10 | 46 | 67 | 114 KB |
-| `free-fire-online.html` | Free Fire Online | 20 | 120 | 200 | 370 KB |
+| `free-fire-online.html` | Free Fire Online | 20 | 120 | 200 | 369 KB |
 | `game-data.html` | Game Data &amp; Persistence | 20 | 120 | 200 | 367 KB |
 | `game-development.html` | Game Development | 20 | 120 | 200 | 392 KB |
 | `game-engines.html` | Game Engines &amp; Tools | 20 | 120 | 200 | 386 KB |
 | `game-security.html` | Game Security &amp; Anti-Cheat | 20 | 120 | 200 | 371 KB |
-| `game-servers.html` | Game Server Systems | 20 | 120 | 200 | 385 KB |
+| `game-servers.html` | Game Server Systems | 20 | 120 | 200 | 384 KB |
 | `game-studio.html` | Game Studio &amp; Production | 20 | 120 | 200 | 374 KB |
+| `gen-ai.html` | Gen AI | 20 | 120 | 200 | 390 KB |
 | `git-github.html` | Git and GitHub | 7 | 49 | 74 | 265 KB |
 | `go-advanced.html` | Go Advanced | 28 | 168 | 280 | 566 KB |
 | `go-frameworks.html` | Go Frameworks | 28 | 168 | 280 | 563 KB |
-| `go-programming.html` | Go Programming | 10 | 36 | 51 | 257 KB |
+| `go-programming.html` | Go Programming | 10 | 36 | 51 | 256 KB |
+| `google-sheets.html` | Google Sheets | 20 | 120 | 200 | 376 KB |
 | `gta-online.html` | GTA Online | 20 | 120 | 200 | 379 KB |
 | `html.html` | HTML5 | 12 | 63 | 129 | 298 KB |
 | `idea-to-deploy.html` | Idea to Deploy | 20 | 140 | 181 | 1008 KB |
 | `identity-security.html` | Identity and Secrets | 28 | 168 | 280 | 586 KB |
+| `intro-to-html-css.html` | Intro to HTML &amp; CSS | 20 | 120 | 200 | 377 KB |
+| `intro-to-programming.html` | Intro to Programming | 20 | 120 | 200 | 422 KB |
 | `it-infrastructure.html` | IT Infrastructure System Design Guide | 20 | 79 | 19 | 98 KB |
 | `java.html` | Java | 17 | 90 | 158 | 349 KB |
-| `javascript.html` | JavaScript &amp; ES6+ | 14 | 82 | 255 | 476 KB |
+| `javascript.html` | JavaScript &amp; ES6+ | 14 | 82 | 255 | 475 KB |
 | `jquery.html` | jQuery | 11 | 57 | 36 | 88 KB |
 | `jsp.html` | JSP &amp; Servlets | 13 | 65 | 151 | 313 KB |
 | `klarna.html` | Klarna | 14 | 84 | 140 | 260 KB |
 | `kotlin.html` | Kotlin | 28 | 168 | 280 | 577 KB |
 | `kubernetes.html` | Kubernetes | 28 | 168 | 280 | 574 KB |
-| `laravel-vue.html` | Laravel + Vue | 18 | 67 | 35 | 79 KB |
+| `laravel-vue.html` | Laravel + Vue | 18 | 67 | 35 | 78 KB |
 | `laravel.html` | Laravel 13 | 18 | 75 | 43 | 91 KB |
 | `laravel13-advanced.html` | Laravel 13 — Advanced | 20 | 120 | 146 | 335 KB |
-| `laravel-blade.html` | Laravel Blade | 20 | 140 | 295 | 923 KB |
+| `laravel-blade.html` | Laravel Blade | 20 | 140 | 295 | 922 KB |
 | `leaf-mvc.html` | Leaf PHP MVC | 20 | 120 | 210 | 478 KB |
 | `linux-shell.html` | Linux Bash and Shell Scripting | 10 | 54 | 91 | 156 KB |
 | `memcached.html` | Memcached | 28 | 168 | 280 | 556 KB |
 | `microservices.html` | Microservices | 16 | 81 | 106 | 375 KB |
-| `midjourney.html` | Midjourney | 10 | 50 | 33 | 102 KB |
+| `midjourney.html` | Midjourney | 10 | 50 | 33 | 101 KB |
+| `mikrotik.html` | MikroTik | 20 | 120 | 200 | 356 KB |
 | `mongodb.html` | MongoDB | 13 | 76 | 48 | 105 KB |
 | `multiplayer-games.html` | Multiplayer Games | 20 | 120 | 200 | 385 KB |
 | `mysql.html` | MySQL 9 | 8 | 57 | 73 | 271 KB |
 | `n8n.html` | n8n | 12 | 68 | 120 | 232 KB |
-| `nagad.html` | Nagad | 28 | 168 | 280 | 506 KB |
-| `netlify.html` | Netlify | 8 | 57 | 80 | 271 KB |
-| `network-design.html` | Network System Design Guide | 19 | 78 | 27 | 96 KB |
+| `nagad.html` | Nagad | 28 | 168 | 280 | 505 KB |
+| `netlify.html` | Netlify | 8 | 57 | 80 | 270 KB |
+| `network-cabling.html` | Network Cabling | 20 | 120 | 200 | 360 KB |
+| `network-operations.html` | Network Operations | 20 | 120 | 200 | 363 KB |
+| `network-security.html` | Network Security | 20 | 120 | 200 | 359 KB |
+| `network-design.html` | Network System Design Guide | 21 | 90 | 47 | 112 KB |
+| `networking-basics.html` | Networking Basics | 20 | 120 | 200 | 368 KB |
 | `nextjs.html` | Next.js 15 | 6 | 48 | 127 | 176 KB |
 | `nginx-haproxy.html` | Nginx and HAProxy | 28 | 168 | 280 | 575 KB |
 | `nodejs.html` | Node.js | 14 | 75 | 119 | 248 KB |
-| `nodejs-advanced.html` | Node.js Advanced | 28 | 168 | 280 | 580 KB |
+| `nodejs-advanced.html` | Node.js Advanced | 28 | 168 | 280 | 579 KB |
+| `numpy.html` | NumPy | 20 | 120 | 200 | 393 KB |
 | `nuxtjs.html` | NuxtJS | 12 | 66 | 45 | 96 KB |
 | `observability.html` | Observability | 28 | 168 | 280 | 583 KB |
-| `offline-games.html` | Offline Games | 20 | 120 | 200 | 379 KB |
+| `offline-games.html` | Offline Games | 20 | 120 | 200 | 378 KB |
 | `offline-payments.html` | Offline Payments | 20 | 120 | 200 | 367 KB |
 | `oracle-sql.html` | Oracle SQL | 14 | 82 | 133 | 255 KB |
+| `pandas.html` | Pandas | 20 | 120 | 200 | 449 KB |
 | `payment-integration.html` | Payment Integration | 28 | 168 | 280 | 508 KB |
 | `payments.html` | Payments | 28 | 168 | 280 | 505 KB |
-| `payoneer.html` | Payoneer | 20 | 120 | 200 | 367 KB |
+| `payoneer.html` | Payoneer | 20 | 120 | 200 | 366 KB |
 | `paypal.html` | PayPal | 28 | 168 | 280 | 506 KB |
 | `paystack.html` | Paystack | 14 | 84 | 140 | 261 KB |
 | `php.html` | PHP 8.5 | 15 | 116 | 106 | 458 KB |
@@ -837,50 +915,58 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `hardware-interfaces.html` | Port API and Hardware Access | 5 | 24 | 54 | 148 KB |
 | `portwallet.html` | PortWallet | 14 | 84 | 140 | 263 KB |
 | `postgresql.html` | PostgreSQL 18 | 14 | 98 | 150 | 511 KB |
+| `power-bi.html` | Power BI | 20 | 120 | 200 | 367 KB |
 | `package-publishing.html` | Publishing &amp; Deployment | 12 | 119 | 356 | 508 KB |
 | `python.html` | Python 3.14 | 18 | 130 | 228 | 814 KB |
 | `python-advanced.html` | Python Advanced | 28 | 168 | 280 | 576 KB |
+| `pytorch.html` | PyTorch | 20 | 120 | 200 | 440 KB |
 | `r-programming.html` | R Programming | 7 | 39 | 67 | 89 KB |
-| `rabbitmq.html` | RabbitMQ | 28 | 168 | 280 | 590 KB |
+| `rabbitmq.html` | RabbitMQ | 28 | 168 | 280 | 589 KB |
 | `razorpay.html` | Razorpay | 20 | 120 | 200 | 366 KB |
 | `react.html` | React 19 | 20 | 144 | 198 | 442 KB |
 | `react-advanced.html` | React Advanced | 28 | 168 | 280 | 608 KB |
 | `react-native.html` | React Native | 8 | 45 | 73 | 194 KB |
 | `redis.html` | Redis | 28 | 168 | 280 | 547 KB |
 | `rocket.html` | Rocket | 5 | 24 | 38 | 38 KB |
-| `rocket-dbbl.html` | Rocket (DBBL) | 20 | 120 | 200 | 371 KB |
+| `rocket-dbbl.html` | Rocket (DBBL) | 20 | 120 | 200 | 370 KB |
+| `routing-switching.html` | Routing and Switching | 20 | 120 | 200 | 360 KB |
 | `rust-programming.html` | Rust | 7 | 37 | 93 | 120 KB |
 | `salvo.html` | Salvo | 5 | 24 | 38 | 38 KB |
+| `sass.html` | Sass | 20 | 120 | 200 | 369 KB |
+| `scipy.html` | SciPy | 20 | 120 | 200 | 423 KB |
 | `servers.html` | Servers | 32 | 135 | 44 | 153 KB |
 | `shurjopay.html` | ShurjoPay | 20 | 120 | 200 | 368 KB |
 | `single-player-games.html` | Single-Player Games | 20 | 120 | 200 | 386 KB |
-| `skrill.html` | Skrill | 14 | 84 | 140 | 262 KB |
+| `skrill.html` | Skrill | 14 | 84 | 140 | 261 KB |
 | `architecture.html` | Software Architecture Design Guide | 19 | 77 | 21 | 100 KB |
 | `software-design.html` | Software Design | 10 | 70 | 102 | 345 KB |
-| `software-engineering.html` | Software Engineering — Self-Paced Bachelor’s Guide | 40 | 277 | 579 | 2740 KB |
-| `spring-boot.html` | Spring Boot | 14 | 79 | 133 | 427 KB |
+| `software-engineering.html` | Software Engineering — Self-Paced Bachelor’s Guide | 40 | 277 | 579 | 2739 KB |
+| `spring-boot.html` | Spring Boot | 14 | 79 | 133 | 426 KB |
 | `sqlserver.html` | SQL Server 2025 &amp; T-SQL | 15 | 119 | 284 | 922 KB |
 | `square.html` | Square | 20 | 120 | 200 | 365 KB |
-| `sslcommerz.html` | SSLCommerz | 28 | 168 | 280 | 512 KB |
+| `sslcommerz.html` | SSLCommerz | 28 | 168 | 280 | 511 KB |
 | `static-dynamic-website-development.html` | Static and Dynamic Website Development | 7 | 39 | 96 | 103 KB |
 | `stripe.html` | Stripe | 28 | 168 | 280 | 506 KB |
 | `svelte.html` | Svelte | 12 | 65 | 47 | 92 KB |
 | `sveltekit.html` | SvelteKit | 12 | 64 | 52 | 88 KB |
+| `swift.html` | Swift | 20 | 120 | 200 | 367 KB |
 | `system-design.html` | System Design | 14 | 98 | 181 | 658 KB |
 | `system-design-mastery.html` | System Design Mastery | 25 | 202 | 266 | 719 KB |
 | `system-design-scale.html` | System Design Scale | 28 | 168 | 280 | 589 KB |
 | `tap-mcash.html` | Tap and mCash | 14 | 84 | 140 | 264 KB |
-| `tech-networking.html` | Tech Networking | 21 | 102 | 48 | 179 KB |
+| `tech-networking.html` | Tech Networking | 23 | 114 | 68 | 192 KB |
 | `terraform.html` | Terraform | 28 | 168 | 280 | 566 KB |
 | `typescript.html` | TypeScript | 13 | 72 | 50 | 98 KB |
 | `ui-ux-graphics.html` | UI / UX Design | 8 | 46 | 91 | 167 KB |
-| `ui-ux.html` | UI/UX Design — Self-Paced Bachelor’s Guide | 30 | 188 | 328 | 1765 KB |
+| `ui-ux.html` | UI/UX Design — Self-Paced Bachelor’s Guide | 30 | 188 | 328 | 1764 KB |
 | `upay.html` | Upay (UCB) | 14 | 84 | 140 | 263 KB |
 | `vercel.html` | Vercel | 7 | 49 | 81 | 219 KB |
 | `verifone-2checkout.html` | Verifone (2Checkout) | 14 | 84 | 140 | 269 KB |
 | `vm.html` | Virtual Machines | 28 | 168 | 280 | 566 KB |
 | `vue-nuxt-capacitor.html` | Vue + Nuxt | 15 | 98 | 154 | 224 KB |
 | `vuejs.html` | Vue 3 | 16 | 112 | 100 | 615 KB |
+| `w3-css.html` | W3.CSS | 20 | 120 | 200 | 406 KB |
+| `wan-sdwan.html` | WAN and SD-WAN | 20 | 120 | 200 | 355 KB |
 | `warp.html` | Warp | 5 | 24 | 38 | 38 KB |
 | `webapp-design.html` | Web App Design | 7 | 37 | 63 | 93 KB |
 | `web-app-development.html` | Web App Development | 7 | 35 | 87 | 134 KB |
@@ -888,13 +974,14 @@ found it in one run. `fixesc2.js` does exactly this before it writes.
 | `website-design.html` | Website Design | 7 | 41 | 69 | 91 KB |
 | `website-development.html` | Website Development | 7 | 41 | 86 | 107 KB |
 | `website-seo.html` | Website SEO | 8 | 41 | 70 | 81 KB |
-| `windows-batch.html` | Windows Batch Scripting | 8 | 40 | 96 | 100 KB |
+| `windows-batch.html` | Windows Batch Scripting | 8 | 40 | 96 | 99 KB |
 | `powershell-scripting.html` | Windows PowerShell Scripting | 8 | 44 | 84 | 119 KB |
+| `wireless-networking.html` | Wireless Networking | 20 | 120 | 200 | 363 KB |
 | `woocommerce.html` | WooCommerce | 28 | 168 | 280 | 468 KB |
 | `woocommerce-plugin.html` | WooCommerce Extensions | 20 | 120 | 200 | 330 KB |
 | `woocommerce-payments.html` | WooCommerce Gateways | 20 | 120 | 200 | 340 KB |
 | `woocommerce-theme.html` | WooCommerce Themes | 20 | 120 | 200 | 332 KB |
-| `wordpress.html` | WordPress | 14 | 97 | 220 | 619 KB |
+| `wordpress.html` | WordPress | 14 | 97 | 220 | 618 KB |
 | `wp-plugin.html` | WordPress Plugin Development | 21 | 152 | 204 | 662 KB |
 | `wp-theme.html` | WordPress Theme Development | 20 | 120 | 87 | 249 KB |
 | `worldpay.html` | Worldpay | 14 | 84 | 140 | 261 KB |

@@ -14,49 +14,8 @@
   /* Theme icons and labels are kept in step by shell.js's syncChrome(), which
      runs on every page. Nothing to do here. */
 
-  /* ---------- Mobile drawer ---------- */
-  var burger = document.getElementById('burger');
-  var drawer = document.getElementById('drawer');
-  if (burger && drawer) {
-    var setDrawer = function (open) {
-      burger.setAttribute('aria-expanded', open ? 'true' : 'false');
-      burger.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-      if (open) drawer.removeAttribute('hidden'); else drawer.setAttribute('hidden', '');
-      document.body.classList.toggle('drawer-open', open);
-    };
-    burger.addEventListener('click', function () {
-      setDrawer(drawer.hasAttribute('hidden'));
-    });
-    drawer.addEventListener('click', function (e) {
-      /* a category button activates the matching filter, so the drawer and the
-         filter controls can never disagree about what is showing */
-      var jump = e.target.closest('[data-jump-cat]');
-      if (jump) {
-        var key = jump.getAttribute('data-jump-cat');
-        setDrawer(false);
-        var chip = document.querySelector('.am-chip[data-filter="' + key + '"]');
-        var pill = document.querySelector('.am-pill[data-cat="' + key + '"]');
-        if (chip) chip.click();
-        else if (pill) pill.click();
-        var section = document.getElementById('guides');
-        if (section) {
-          var headerEl = document.getElementById('top');
-          var bar = headerEl ? headerEl.getBoundingClientRect().height : 0;
-          var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-          window.scrollTo({ top: window.scrollY + section.getBoundingClientRect().top - bar - 12, behavior: reduced ? 'auto' : 'smooth' });
-        }
-        return;
-      }
-      if (e.target.closest('a')) setDrawer(false);
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !drawer.hasAttribute('hidden')) { setDrawer(false); burger.focus(); }
-    });
-    /* a resize past the breakpoint must not leave the page scroll-locked */
-    window.addEventListener('resize', function () {
-      if (window.innerWidth > 760 && !drawer.hasAttribute('hidden')) setDrawer(false);
-    });
-  }
+  /* Mobile navigation (left drawer + right Guides panel) is handled by the
+     shared module in shell.js. */
 
   /* ---------- Guide grid: category and stack chips + search (index.html) ---------- */
   var chips = document.querySelectorAll('.am-chip');

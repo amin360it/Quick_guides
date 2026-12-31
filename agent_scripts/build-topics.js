@@ -14,7 +14,7 @@ const cj = shell.indexOf('];', ci);
 if (ci < 0 || cj < 0) throw new Error('GUIDES_CATALOG not found');
 const GUIDES_CATALOG = eval(shell.slice(ci + 'GUIDES_CATALOG ='.length, cj + 1));
 
-const EXCLUDE = /^(index|topics|search|favorites|test)\.html$/;
+const EXCLUDE = /^(index|topics|search|favorites|test|cat-.*)\.html$/;
 const onDisk = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html') && !EXCLUDE.test(f));
 const inCatalog = new Set();
 for (const g of GUIDES_CATALOG) for (const [f] of g.guides) inCatalog.add(f);
@@ -66,6 +66,16 @@ function render(nodes, depth, file) {
 }
 
 const blocks = [];
+// Category pages are navigation hubs, not guides; list them first so every
+// category page is reachable from the topic index as well as the home tiles.
+blocks.push(
+  `<details class="am-tg" data-cat="categories">\n` +
+    `      <summary class="am-tg-sum"><span class="am-tg-t">Category pages</span><span class="am-tg-n">${GUIDES_CATALOG.length}</span></summary>\n` +
+    `      <ul class="am-tlist">\n` +
+    GUIDES_CATALOG.map((g) => `        <li><a href="cat-${escAttr(g.id)}.html">${escAttr(g.name)}</a></li>`).join('\n') + '\n' +
+    `      </ul>\n` +
+    `    </details>`
+);
 let total = 0;
 for (const g of GUIDES_CATALOG) {
   for (const [file, label] of g.guides) {

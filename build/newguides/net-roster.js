@@ -144,4 +144,14 @@ module.exports = [
     icon: '<path d="M3 12h3l2-5 4 10 2-5h3"/><path d="M4 19h16"/>',
     hue: 190,
   },
+  {
+    key: 'modern-networking',
+    file: 'modern-networking.html',
+    subject: 'Modern Networking',
+    browserTitle: 'Modern Networking - Cloud, Automation and Zero Trust Guide',
+    card: 'Modern networking: cloud VPCs, SD-WAN, zero trust, automation, Kubernetes, observability and AI-driven operations.',
+    description: 'Modern networking guide: cloud VPCs, hybrid connectivity, SD-WAN and SASE, zero trust, automation, Kubernetes, observability and AI ops for modern teams.',
+    icon: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.4 11 15.6 7.2M8.4 13l7.2 3.8"/>',
+    hue: 190,
+  },
 ];

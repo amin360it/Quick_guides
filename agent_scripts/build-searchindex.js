@@ -6,7 +6,7 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'searchindex.json');
 
-const EXCLUDE = /^(index|topics|search|favorites|test)\.html$/;
+const EXCLUDE = /^(index|topics|search|favorites|test|cat-.*)\.html$/;
 const pages = fs.readdirSync(ROOT).filter((f) => f.endsWith('.html') && !EXCLUDE.test(f)).sort();
 
 const strip = (s) =>
@@ -44,6 +44,16 @@ for (const file of pages) {
 
   const hay = (title + ' ' + desc + ' ' + chapters.map((c) => c.text).join(' ') + ' ' + snippets.join(' ')).toLowerCase();
   index.push({ file, title, desc, chapters, snippets: snippets.slice(0, 40), hay });
+}
+
+// Category pages are navigation hubs: index them by title, description and
+// card labels so search can also jump straight to a category.
+for (const file of fs.readdirSync(ROOT).filter((f) => /^cat-.*\.html$/.test(f)).sort()) {
+  const t = fs.readFileSync(path.join(ROOT, file), 'utf8');
+  const title = (t.match(/<title>([^<]+)<\/title>/) || [, file])[1].trim();
+  const desc = (t.match(/<meta name="description" content="([^"]*)"/) || [, ''])[1].trim();
+  const labels = [...t.matchAll(/<span class="am-card-h"><strong>([^<]+)<\/strong>/g)].map((m) => strip(m[1]));
+  index.push({ file, title, desc, chapters: [], snippets: labels.slice(0, 40), hay: (title + ' ' + desc + ' ' + labels.join(' ')).toLowerCase() });
 }
 
 index.sort((a, b) => a.file.localeCompare(b.file));

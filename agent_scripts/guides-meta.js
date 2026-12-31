@@ -234,4 +234,268 @@ module.exports = {
     description:
       'Running a game studio: specialized engineering teams, milestones and vertical slices, build pipelines, QA, live operations and 24/7 global operations.',
   },
+  'networking-basics.html': {
+    browserTitle: "Networking Basics - Complete Guide",
+    subject: "Networking Basics",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Networking basics end to end: OSI and TCP/IP models, Ethernet, IPv4 and IPv6, subnetting, VLANs, routing, DNS, DHCP, NAT and practical troubleshooting.",
+  },
+  'ccna.html': {
+    browserTitle: "CCNA - Complete Study Guide",
+    subject: "CCNA",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "CCNA study guide: network fundamentals, switching, routing, IP services, security, wireless, automation and hands-on labs mapped to exam objectives clearly.",
+  },
+  'ccnp.html': {
+    browserTitle: "CCNP Enterprise - Complete Study Guide",
+    subject: "CCNP Enterprise",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "CCNP Enterprise study guide: dual-stack architecture, virtualization, infrastructure, network assurance, security and automation with practical design labs.",
+  },
+  'cisco.html': {
+    browserTitle: "Cisco - IOS and NX-OS Configuration Guide",
+    subject: "Cisco",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Cisco device configuration guide: IOS and NX-OS CLI, VLANs, STP, EtherChannel, OSPF, EIGRP, BGP, ACLs, NAT, hardening, backups and safe upgrades.",
+  },
+  'mikrotik.html': {
+    browserTitle: "MikroTik - RouterOS Complete Guide",
+    subject: "MikroTik",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "MikroTik RouterOS guide: WinBox and CLI, bridges and VLANs, routing, firewall and NAT, queues and QoS, VPN, wireless, CAPsMAN and safe provisioning.",
+  },
+  'enterprise-network-building.html': {
+    browserTitle: "Enterprise Network Building - Complete Guide",
+    subject: "Enterprise Network Building",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Enterprise network building guide: requirements, campus and branch design, WAN, high availability, IP planning, segmentation, rollout, testing and handoff.",
+  },
+  'cisco-packet-tracer.html': {
+    browserTitle: "Cisco Packet Tracer - Labs and Practice Guide",
+    subject: "Cisco Packet Tracer",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Cisco Packet Tracer guide: lab topologies, device configuration, simulation mode, switching and routing scenarios, wireless, and structured troubleshooting.",
+  },
+  'network-cabling.html': {
+    browserTitle: "Network Cabling - Physical Layer Complete Guide",
+    subject: "Network Cabling",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Network cabling guide: copper and fiber media, racks and patching, PoE, labeling, testing and certification, standards and physical layer installation.",
+  },
+  'routing-switching.html': {
+    browserTitle: "Routing and Switching - Complete Build Guide",
+    subject: "Routing and Switching",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Routing and switching guide: VLANs, trunking, STP, EtherChannel, inter-VLAN routing, OSPF, BGP, first-hop redundancy and real campus build labs.",
+  },
+  'wireless-networking.html': {
+    browserTitle: "Wireless Networking - Wi-Fi Design and Build Guide",
+    subject: "Wireless Networking",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Wireless networking guide: RF fundamentals, site surveys, controller and AP design, roaming, WPA2 and WPA3, 802.1X, guest access and enterprise WLANs.",
+  },
+  'network-security.html': {
+    browserTitle: "Network Security - Complete Guide",
+    subject: "Network Security",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Network security guide: firewalls, ACLs, VPN, NAT policy, segmentation, NAC and 802.1X, IDS and IPS basics, hardening and zero-trust fundamentals.",
+  },
+  'wan-sdwan.html': {
+    browserTitle: "WAN and SD-WAN - Complete Guide",
+    subject: "WAN and SD-WAN",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "WAN and SD-WAN guide: Internet and MPLS WAN, IPsec and DMVPN, SD-WAN architecture, QoS, failover, path selection and branch connectivity operations.",
+  },
+  'data-center-networking.html': {
+    browserTitle: "Data Center Networking - Complete Guide",
+    subject: "Data Center Networking",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Data center networking guide: leaf-spine fabrics, VLAN and VXLAN EVPN, L2 and L3 boundaries, load balancing, redundancy, fabric operations and failure.",
+  },
+  'network-operations.html': {
+    browserTitle: "Network Operations - Monitoring and Troubleshooting Guide",
+    subject: "Network Operations",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Network operations guide: SNMP, NetFlow and syslog, monitoring and alerting, baselines, incident troubleshooting, runbooks and safe change management.",
+  },
+  'network-design.html': {
+    browserTitle: "Network System Design - Complete Guide",
+    subject: "Network System Design",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Design complete network systems: addressing, routing, switching, security, WAN, data center, cloud, automation and troubleshooting with real build patterns.",
+  },
+  'tech-networking.html': {
+    browserTitle: "Tech Networking - Protocols and Hands-On Guide",
+    subject: "Tech Networking",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Hands-on tech networking guide: models, Ethernet, IP, TCP/UDP, routing, DNS, DHCP, NAT, VPN, Wi-Fi, packet analysis and troubleshooting labs in practice.",
+  },
+  'aws.html': {
+    browserTitle: "AWS - Cloud Architecture and Operations Guide",
+    subject: "AWS",
+    catId: "devops",
+    catName: "DevOps & Hosting",
+    description:
+      "Build and operate on AWS with IAM, EC2, S3, VPC networking, Lambda, RDS, security controls, infrastructure as code, cost governance and production reliability.",
+  },
+  'w3-css.html': {
+    browserTitle: "W3.CSS - Lightweight UI Framework Guide",
+    subject: "W3.CSS",
+    catId: "web-basics",
+    catName: "Web Basics",
+    description:
+      "Learn W3.CSS from first principles: utility classes, responsive grids, navigation, cards, forms, tables, colour themes and clean lightweight pages.",
+  },
+  'intro-to-html-css.html': {
+    browserTitle: "Intro to HTML & CSS - Complete Beginner Guide",
+    subject: "Intro to HTML & CSS",
+    catId: "web-basics",
+    catName: "Web Basics",
+    description:
+      "Start building for the web with semantic HTML, CSS selectors, the box model, flexbox, grid, responsive layouts, forms and accessible page structure.",
+  },
+  'sass.html': {
+    browserTitle: "Sass - SCSS Architecture and Tooling Guide",
+    subject: "Sass",
+    catId: "frontend",
+    catName: "Frontend",
+    description:
+      "Master Sass and SCSS for maintainable stylesheets: variables, nesting, mixins, functions, maps, @use modules, design tokens and production compilation.",
+  },
+  'numpy.html': {
+    browserTitle: "NumPy - Numerical Computing Guide",
+    subject: "NumPy",
+    catId: "data",
+    catName: "Data & Delivery",
+    description:
+      "Compute faster with NumPy: ndarray memory layout, slicing, fancy indexing, broadcasting, ufuncs, linear algebra, random generators and vectorized speed.",
+  },
+  'pandas.html': {
+    browserTitle: "Pandas - Data Analysis and Manipulation Guide",
+    subject: "Pandas",
+    catId: "data",
+    catName: "Data & Delivery",
+    description:
+      "Analyse datasets with Pandas: Series and DataFrame internals, cleaning, filtering, groupby, merges, reshaping, time series, missing values and pipelines.",
+  },
+  'scipy.html': {
+    browserTitle: "SciPy - Scientific Computing Guide",
+    subject: "SciPy",
+    catId: "data",
+    catName: "Data & Delivery",
+    description:
+      "Solve scientific problems with SciPy: optimization, integration, sparse linear algebra, statistics, signal processing, interpolation, spatial trees.",
+  },
+  'data-science.html': {
+    browserTitle: "Data Science - End-to-End Practice Guide",
+    subject: "Data Science",
+    catId: "ai",
+    catName: "AI & ML",
+    description:
+      "Practise data science end to end: problem framing, exploratory analysis, statistics, feature engineering, model selection, validation, experiment tracking.",
+  },
+  'pytorch.html': {
+    browserTitle: "PyTorch - Deep Learning Engineering Guide",
+    subject: "PyTorch",
+    catId: "ai",
+    catName: "AI & ML",
+    description:
+      "Build and train deep learning models with PyTorch: tensors, autograd, nn.Module, data loaders, optimizers, GPU acceleration, mixed precision.",
+  },
+  'gen-ai.html': {
+    browserTitle: "Gen AI - Generative AI Systems Guide",
+    subject: "Gen AI",
+    catId: "ai",
+    catName: "AI & ML",
+    description:
+      "Design generative AI applications: transformer fundamentals, prompting patterns, embeddings, retrieval augmented generation, tool calling, evaluation.",
+  },
+  'power-bi.html': {
+    browserTitle: "Power BI - Analytics and DAX Guide",
+    subject: "Power BI",
+    catId: "data",
+    catName: "Data & Delivery",
+    description:
+      "Deliver business intelligence with Power BI: Power Query transformations, star-schema models, DAX measures, relationships, visuals, row-level security.",
+  },
+  'google-sheets.html': {
+    browserTitle: "Google Sheets - Formulas and Automation Guide",
+    subject: "Google Sheets",
+    catId: "data",
+    catName: "Data & Delivery",
+    description:
+      "Work productively in Google Sheets: core functions, XLOOKUP and QUERY, pivot tables, conditional formatting, data validation, Apps Script automation.",
+  },
+  'intro-to-programming.html': {
+    browserTitle: "Intro to Programming - First Principles Guide",
+    subject: "Intro to Programming",
+    catId: "foundations",
+    catName: "Foundations",
+    description:
+      "Learn to program from first principles: variables, types, conditionals, loops, functions, collections, debugging, testing, recursion and first projects.",
+  },
+  'dsa.html': {
+    browserTitle: "Data Structures & Algorithms - Complete Guide",
+    subject: "Data Structures & Algorithms",
+    catId: "foundations",
+    catName: "Foundations",
+    description:
+      "Master data structures and algorithms: complexity analysis, arrays, lists, stacks, queues, hashing, trees, graphs, sorting, greedy, dynamic programming.",
+  },
+  'cybersecurity.html': {
+    browserTitle: "Cybersecurity - Defence and Incident Response Guide",
+    subject: "Cybersecurity",
+    catId: "networking",
+    catName: "Networking",
+    description:
+      "Practise cybersecurity defence: threat modelling, identity, cryptography, endpoint hardening, network controls, logging, detection, incident response.",
+  },
+  'swift.html': {
+    browserTitle: "Swift - Modern Apple Platform Development Guide",
+    subject: "Swift",
+    catId: "mobile",
+    catName: "Mobile & Cross-Platform",
+    description:
+      "Develop for Apple platforms in Swift: value types, optionals, protocols, generics, structured concurrency, SwiftUI state, persistence, testing and release.",
+  },
+  'modern-networking.html': {
+    browserTitle: 'Modern Networking - Cloud, Automation and Zero Trust Guide',
+    subject: 'Modern Networking',
+    catId: 'networking',
+    catName: 'Networking',
+    description:
+      'Modern networking guide: cloud VPCs, hybrid connectivity, SD-WAN and SASE, zero trust, automation, Kubernetes, observability and AI ops for modern teams.',
+  },
 };

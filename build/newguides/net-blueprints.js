@@ -335,6 +335,28 @@ const PROFILES = {
     ['Metrics and Reporting', 'Availability|MTTD and MTTR|Change success rate|Capacity trends|Executive summaries'],
     ['Operations Capstone', 'Design monitoring stack|Write runbooks|Run incident drill|Perform change with rollback|Review metrics'],
   ],
+  'modern-networking': [
+    ['Modern Networking Landscape', 'Cloud and edge shifts|Automation and intent|Zero trust principles|Observability first|Skills and tooling'],
+    ['Cloud VPC Fundamentals', 'VPC and subnet design|Route tables and gateways|Security groups and NACLs|DNS and DHCP in cloud|IP planning'],
+    ['Hybrid and Multi-Cloud Connectivity', 'Site-to-site VPN|Dedicated circuits|Transit gateways|Multi-cloud routing|Latency and cost'],
+    ['SD-WAN and SASE', 'Overlay and underlay|Policy and path selection|Security service edge|Branch onboarding|Failover design'],
+    ['Network Automation and IaC', 'Ansible and Terraform|GitOps workflows|Templates and variables|Validation and tests|Rollback plans'],
+    ['Programmability and APIs', 'REST and GraphQL|NETCONF and RESTCONF|gNMI and telemetry|Python automation|API rate limits'],
+    ['Zero Trust Network Access', 'Identity and device trust|Policy enforcement points|Microsegmentation|Least privilege|Continuous verification'],
+    ['Software Defined Networking', 'Controllers and southbound APIs|Overlay networks|Flow programming|Scalability limits|Migration paths'],
+    ['Data Center Fabrics', 'Leaf-spine design|VXLAN and EVPN|L2 and L3 boundaries|Anycast gateways|Fabric monitoring'],
+    ['Kubernetes Networking', 'CNI plugins|Pod and service IPs|Ingress and gateways|Network policies|Service mesh basics'],
+    ['Service Mesh and East-West Traffic', 'Sidecar proxies|mTLS and identity|Traffic splitting|Observability signals|Performance overhead'],
+    ['Edge and IoT Networking', 'Edge compute placement|5G and private wireless|LPWAN and sensors|Device onboarding|Offline resilience'],
+    ['Wireless Modernization', 'Wi-Fi 6 and 7|6 GHz spectrum|Private 5G|Roaming and FT|RFD planning'],
+    ['Security Modernization', 'ZTNA replaces VPN|SASE architecture|XDR and NDR|Threat detection|Incident response'],
+    ['Observability and AIOps', 'Streaming telemetry|Baselines and anomalies|Alert correlation|Root cause hints|Runbook automation'],
+    ['Resilience and Chaos', 'Failure injection|SLO and error budgets|Redundancy tests|Recovery drills|Post-incident review'],
+    ['Performance and Capacity', 'Latency budgets|Throughput testing|Queue and drop analysis|Growth forecasting|Cost optimization'],
+    ['IPv6 and Modern Addressing', 'ULA and GUA|NAT64 and DNS64|Dual-stack services|Address planning|Migration checks'],
+    ['Governance and Compliance', 'Change control|Audit evidence|Documentation standards|Risk registers|Review cadence'],
+    ['Modern Networking Capstone', 'Requirements and scope|Architecture selection|Implementation plan|Validation and tests|Handoff and runbook'],
+  ],
 };
 
 module.exports = Object.fromEntries(
